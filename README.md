@@ -1,6 +1,6 @@
 # Wanba Business OS (WBO)
 
-WBO is a local-first workspace for retaining work knowledge, reusable Agent Skills, and repeatable Workflows. It is designed for one-person use and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
+WBO 0.3.1 is a local-first workspace for retaining work knowledge, reusable Agent Skills, and repeatable Workflows. It is designed for one-person use and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
 
 ## Quick start
 

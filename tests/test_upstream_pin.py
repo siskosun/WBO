@@ -11,3 +11,10 @@ def test_upstream_commit_metadata_matches_submodule_and_gitlink():
     gitlink=subprocess.check_output(["git","-C",str(root),"ls-tree","HEAD","vendor/knowledge-compiler"],text=True).strip().split()
     assert metadata["knowledge_compiler_commit"]==KNOWLEDGE_COMPILER_COMMIT==submodule
     assert gitlink[2]==submodule
+
+def test_package_and_project_versions_match():
+    import tomllib
+    from wbo import __version__
+    root=Path(__file__).resolve().parents[1]
+    project=tomllib.loads((root/"pyproject.toml").read_text(encoding="utf-8"))
+    assert __version__==project["project"]["version"]
