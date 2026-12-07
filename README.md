@@ -33,11 +33,16 @@ When the user shares this repository link and asks to use or install WBO, follow
 ### Workflow commands
 
 ```text
-wbo run start <workflow.yaml> [--input-ref PATH] [-w WORKSPACE]
+wbo run start <workflow.yaml> -i KEY=VALUE [-i KEY=VALUE] [-w WORKSPACE]
+wbo run show <run_id> [-w WORKSPACE]
 wbo run step <run_id> <step_id> --status started|completed|failed|skipped [--summary TEXT] [--output-ref PATH] [-w WORKSPACE]
+wbo run approve <run_id> <step_id> --actor HUMAN_ID [-w WORKSPACE]
 wbo run finish <run_id> --status completed|failed|cancelled [--summary TEXT] [-w WORKSPACE]
+wbo run resume <run_id> [-w WORKSPACE]
 wbo run list [-w WORKSPACE]
 ```
+
+Required inputs must be supplied. Use the immutable workflow and path-input snapshots and resolved output paths. Approval cannot be recorded with a boolean flag; the human must confirm interactively. Required output files must exist and retain their recorded SHA-256. The CLI records execution; it does not execute arbitrary YAML commands.
 
 ## Main commands
 
@@ -60,7 +65,7 @@ wbo skills targets
 wbo skills export <agent-skill-directory> -w <workspace> [--sync] [--apply]
 wbo workflows list -w <workspace>
 wbo workflows validate -w <workspace>
-wbo run start <workflow.yaml> -w <workspace>
+wbo run start <workflow.yaml> -i KEY=VALUE -w <workspace>
 ```
 
 Ingest preserves external originals under materials/ and extracts text/assets under raw/. Note creation is additive; it creates a draft note with provenance metadata and updates the category index. AI fills and reviews the semantic content.

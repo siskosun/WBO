@@ -12,3 +12,16 @@ Read this file, purpose.md, index.md and wiki/index.md at the start of each sess
 - Obtain explicit authorization before publishing, deleting, spending, changing production or access. Never approve on the user's behalf.
 
 Use wbo run start, wbo run step, wbo run finish and wbo run list to record workflow execution. Consult skills/workflow-runner/SKILL.md for exact commands and constraints. Workflow YAML is declarative, not a shell program.
+
+## Exact workflow commands
+
+```text
+wbo run start <workflow.yaml> -i KEY=VALUE [-i KEY=VALUE] [-w WORKSPACE]
+wbo run show <run_id> [-w WORKSPACE]
+wbo run step <run_id> <step_id> --status started|completed|failed|skipped [--summary TEXT] [--output-ref PATH] [-w WORKSPACE]
+wbo run approve <run_id> <step_id> --actor HUMAN_ID [-w WORKSPACE]
+wbo run finish <run_id> --status completed|failed|cancelled [--summary TEXT] [-w WORKSPACE]
+wbo run resume <run_id> [-w WORKSPACE]
+wbo run list [-w WORKSPACE]
+```
+Use the workflow and path-input snapshots returned by run start/show. Required steps cannot be skipped. Ask the human to run the interactive approve command; never do so on their behalf. Use the exact resolved_outputs path and verify output hashes at finish. For secret inputs, pass -i token=@env:VARIABLE_NAME. A terminal challenge is an audit safeguard, not strong identity authentication.

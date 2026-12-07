@@ -7,10 +7,10 @@ from .ingest import ingest_source
 from .notes import create_note
 from .kc import run as run_kc,script_path
 from .manifest import scan_sources
-from .runs import finish_run,list_runs,record_step,start_run
+from .runs import approve_step,finish_run,list_runs,record_step,start_run,show_run
 from .search import search_workspace
 from .validate import validate_workspace
-from .workflow import list_workflows
+from .workflow import list_workflows,load_workflow
 from .util import sha256_file
 from .workspace import builtin_skills,init_workspace,resolve_workspace
 
@@ -40,8 +40,11 @@ def _parser():
     item=ws.add_parser("list");item.add_argument("-w","--workspace")
     item=ws.add_parser("validate");item.add_argument("-w","--workspace")
     runs=commands.add_parser("run");rs=runs.add_subparsers(dest="run_command",required=True)
-    item=rs.add_parser("start");item.add_argument("workflow");item.add_argument("-w","--workspace");item.add_argument("--input-ref",action="append",default=[])
-    item=rs.add_parser("step");item.add_argument("run_id");item.add_argument("step_id");item.add_argument("--status",required=True,choices=("started","completed","failed","skipped"));item.add_argument("-w","--workspace");item.add_argument("--summary",default="");item.add_argument("--output-ref",default="");item.add_argument("--approval-confirmed",action="store_true")
+    item=rs.add_parser("start");item.add_argument("workflow");item.add_argument("-w","--workspace");item.add_argument("-i","--input",action="append",default=[],metavar="KEY=VALUE");item.add_argument("--input-ref",action="append",default=[])
+    item=rs.add_parser("step");item.add_argument("run_id");item.add_argument("step_id");item.add_argument("--status",required=True,choices=("started","completed","failed","skipped"));item.add_argument("-w","--workspace");item.add_argument("--summary",default="");item.add_argument("--output-ref",default="")
+    item=rs.add_parser("approve");item.add_argument("run_id");item.add_argument("step_id");item.add_argument("--actor",required=True);item.add_argument("-w","--workspace")
+    for command in ("show","resume"):
+        item=rs.add_parser(command);item.add_argument("run_id");item.add_argument("-w","--workspace")
     item=rs.add_parser("finish");item.add_argument("run_id");item.add_argument("--status",required=True,choices=("completed","failed","cancelled"));item.add_argument("-w","--workspace");item.add_argument("--summary",default="")
     item=rs.add_parser("list");item.add_argument("-w","--workspace")
     return parser
@@ -127,8 +130,22 @@ def main(argv=None):
             if args.workflows_command=="list":_emit(items);return 0
             _emit({"ok":all(item["ok"] for item in items),"items":items});return 0 if all(item["ok"] for item in items) else 1
         if args.command=="run":
-            if args.run_command=="start":_emit(start_run(workspace,args.workflow,args.input_ref));return 0
-            if args.run_command=="step":_emit(record_step(workspace,args.run_id,args.step_id,args.status,args.summary,args.output_ref,args.approval_confirmed));return 0
+            if args.run_command=="start":
+                inputs={}
+                for value in args.input:
+                    key,sep,raw=value.partition("=")
+                    if not sep or not key or key in inputs:raise ValueError("Inputs must use unique KEY=VALUE syntax")
+                    inputs[key]=raw
+                if args.input_ref:
+                    from .util import safe_path
+                    definitions=load_workflow(safe_path(workspace/"workflows",args.workflow)).get("inputs",[])
+                    path_inputs=[x["id"] for x in definitions if x.get("type")=="path"]
+                    if len(args.input_ref)!=1 or len(path_inputs)!=1 or path_inputs[0] in inputs:raise ValueError("Use -i KEY=VALUE for declared inputs")
+                    inputs[path_inputs[0]]=args.input_ref[0]
+                _emit(start_run(workspace,args.workflow,inputs));return 0
+            if args.run_command=="step":_emit(record_step(workspace,args.run_id,args.step_id,args.status,args.summary,args.output_ref));return 0
+            if args.run_command=="approve":_emit(approve_step(workspace,args.run_id,args.step_id,args.actor));return 0
+            if args.run_command in {"show","resume"}:_emit(show_run(workspace,args.run_id));return 0
             if args.run_command=="finish":_emit(finish_run(workspace,args.run_id,args.status,args.summary));return 0
             _emit(list_runs(workspace));return 0
     except Exception as exc:
