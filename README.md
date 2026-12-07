@@ -50,6 +50,7 @@ Required inputs must be supplied. Use the immutable workflow and path-input snap
 wbo init <path>
 wbo status -w <workspace>
 wbo scan -w <workspace>
+wbo scan -w <workspace> --deep
 wbo ingest <file> -w <workspace>
 wbo ingest <file> --version-of <source_id> -w <workspace>
 wbo ingest --pending -w <workspace>
@@ -61,6 +62,7 @@ wbo query "query" -w <workspace>
 wbo lint -w <workspace> --strict
 wbo correct "new fact" --stale "old claim" -w <workspace>
 wbo validate -w <workspace> --check-secrets
+wbo validate -w <workspace> --deep
 wbo skills list -w <workspace>
 wbo skills check -w <workspace>
 wbo skills update material-ingest -w <workspace>
