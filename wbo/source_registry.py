@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-from .util import safe_path, sha256_file, write_json
+from .util import safe_path, sha256_file, write_json, file_lock
 
 def registry_path(workspace):
     return safe_path(workspace, "manifests/source-registry.json")
@@ -88,16 +88,52 @@ def possible_source_matches(registry,source_id,digest,filename):
                             "note":"Possible same source; not merged automatically."})
     return matches
 
-def verify_version(workspace,version):
+def hash_cache_path(workspace):
+    return safe_path(workspace,".wbo/source-hash-cache.json")
+
+def load_hash_cache(workspace):
+    path=hash_cache_path(workspace)
+    if not path.exists():return {}
+    data=json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data,dict):raise ValueError("Invalid source hash cache")
+    return data
+
+def verify_version(workspace,version,deep=True,cache=None):
     paths={version["original_path"]:version["sha256"],**version.get("raw_sha256",{})}
     errors=[]
     for relative,expected in paths.items():
         try:
             path=safe_path(workspace,relative)
-            if not path.is_file():errors.append(f"Missing source version file: {relative}")
-            elif sha256_file(path)!=expected:errors.append(f"Source version hash mismatch: {relative}")
+            if not path.is_file():
+                errors.append(f"Missing source version file: {relative}")
+                continue
+            stat=path.stat()
+            cached=(cache or {}).get(relative)
+            if not deep and cached and cached.get("sha256")==expected and cached.get("size_bytes")==stat.st_size and cached.get("mtime_ns")==stat.st_mtime_ns:
+                continue
+            actual=sha256_file(path)
+            if actual!=expected:
+                errors.append(f"Source version hash mismatch: {relative}")
+            elif not deep and cache is not None:
+                cache[relative]={"sha256":expected,"size_bytes":stat.st_size,"mtime_ns":stat.st_mtime_ns}
         except (OSError,ValueError) as exc:
             errors.append(f"Unsafe source version path {relative}: {exc}")
+    return errors
+
+def verify_registry(workspace,registry,deep=False):
+    errors=[]
+    if deep:
+        for source in registry["sources"]:
+            for version in source["versions"]:
+                errors.extend(verify_version(workspace,version,deep=True))
+        return errors
+    cache_path=hash_cache_path(workspace)
+    with file_lock(cache_path):
+        cache=load_hash_cache(workspace)
+        for source in registry["sources"]:
+            for version in source["versions"]:
+                errors.extend(verify_version(workspace,version,deep=False,cache=cache))
+        write_json(cache_path,cache)
     return errors
 
 def reference(source,version):

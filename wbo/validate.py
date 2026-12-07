@@ -1,7 +1,7 @@
 import re
 from urllib.parse import unquote
 from .workflow import list_workflows
-from .source_registry import load_registry,verify_version,verify_reference
+from .source_registry import load_registry,verify_registry,verify_reference
 from .review import list_reviews
 import yaml
 FM=re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|$)",re.S)
@@ -13,7 +13,7 @@ def _frontmatter(path):
     try:data=yaml.safe_load(match.group(1))
     except yaml.YAMLError as exc:return None,f"invalid YAML: {exc}"
     return (data,None) if isinstance(data,dict) else (None,"frontmatter must be a mapping")
-def validate_workspace(workspace,check_secrets=False):
+def validate_workspace(workspace,check_secrets=False,deep=False):
     errors=[];warnings=[];skills=workspace/"skills"
     if skills.exists():
         for folder in sorted(skills.iterdir()):
@@ -29,10 +29,8 @@ def validate_workspace(workspace,check_secrets=False):
         for message in item.get("errors",[]):errors.append({"path":item["path"],"message":message})
     try:
         registry=load_registry(workspace)
-        for source in registry["sources"]:
-            for version in source["versions"]:
-                for message in verify_version(workspace,version):
-                    errors.append({"path":version["original_path"],"message":message})
+        for message in verify_registry(workspace,registry,deep=deep):
+            errors.append({"path":"manifests/source-registry.json","message":message})
         review=list_reviews(workspace)
         for row in review["pending_review"]:
             warnings.append({"path":row["note"],"message":f"Source update requires review: {row['source_id']} {row['referenced_version'][:12]} -> {row['latest_version'][:12]}"})

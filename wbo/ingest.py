@@ -153,5 +153,15 @@ def ingest_pending(workspace,force=False,max_rows=None,historical=False,timeout=
     for path in sorted(inbox.rglob("*")):
         if path.is_symlink() or not path.is_file() or path.suffix.lower() not in SUPPORTED:continue
         if any(part.startswith(".") for part in path.relative_to(inbox).parts):continue
-        results.append(ingest_source(workspace,path,force,max_rows,historical,timeout))
+        receipt=ingest_source(workspace,path,force,max_rows,historical,timeout)
+        archived=safe_path(workspace,receipt["material_path"])
+        if path.is_file() and sha256_file(path)==receipt["source_sha256"] and sha256_file(archived)==receipt["source_sha256"]:
+            path.unlink()
+            receipt["inbox_removed"]=True
+            _record(workspace,{"at":_now(),"event":"inbox_cleared","source_id":receipt["source_id"],"source_sha256":receipt["source_sha256"],"path":path.relative_to(workspace).as_posix()})
+        else:
+            receipt["inbox_removed"]=False
+            receipt["inbox_warning"]="Inbox file changed or disappeared during ingestion; it was not removed."
+        results.append(receipt)
+    scan_sources(workspace)
     return results

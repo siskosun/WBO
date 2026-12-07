@@ -24,7 +24,9 @@ def _parser():
     for name in ("status","scan","validate"):
         commands.add_parser(name).add_argument("-w","--workspace")
     commands.choices["scan"].add_argument("--max-file-mb",type=int,default=100)
+    commands.choices["scan"].add_argument("--deep",action="store_true")
     commands.choices["validate"].add_argument("--check-secrets",action="store_true")
+    commands.choices["validate"].add_argument("--deep",action="store_true")
     item=commands.add_parser("search");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--top",type=int,default=10);item.add_argument("--scope",choices=("all","wiki","raw","skills","workflows","templates","outputs"),default="all")
     item=commands.add_parser("ingest");item.add_argument("source",nargs="?");item.add_argument("-w","--workspace");item.add_argument("--force",action="store_true");item.add_argument("--max-rows",type=int);item.add_argument("--pending",action="store_true");item.add_argument("--historical",action="store_true");item.add_argument("--timeout",type=int,default=300);item.add_argument("--version-of")
     item=commands.add_parser("query");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--limit",type=int,default=10);item.add_argument("--include-raw",action="store_true")
@@ -94,7 +96,7 @@ def main(argv=None):
             _emit({"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file()),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file()),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":len(list((workspace/"workflows").glob("*.yaml")))+len(list((workspace/"workflows").glob("*.yml"))),"source_manifest":summary,"source_registry":{"sources":len(load_registry(workspace)["sources"]),"versions":sum(len(s["versions"]) for s in load_registry(workspace)["sources"])},"source_reviews":list_reviews(workspace)["summary"]});return 0
         if args.command=="scan":
             if args.max_file_mb<1:raise ValueError("--max-file-mb must be positive")
-            _emit(scan_sources(workspace,args.max_file_mb));return 0
+            _emit(scan_sources(workspace,args.max_file_mb,args.deep));return 0
         if args.command=="ingest":
             if bool(args.source)==bool(args.pending):raise ValueError("Provide one source file or --pending")
             result=ingest_pending(workspace,args.force,args.max_rows,args.historical,args.timeout) if args.pending else ingest_source(workspace,args.source,args.force,args.max_rows,args.historical,args.timeout,args.version_of)
@@ -115,7 +117,7 @@ def main(argv=None):
             code,payload=correct_workspace(workspace,args.fact,args.stale,args.target,args.replacement,args.apply)
             _emit(payload);return code
         if args.command=="validate":
-            result=validate_workspace(workspace,args.check_secrets);_emit(result);return 0 if result["ok"] else 1
+            result=validate_workspace(workspace,args.check_secrets,args.deep);_emit(result);return 0 if result["ok"] else 1
         if args.command=="skills":
             if args.skills_command=="list":
                 _emit([{"name":p.parent.name,"path":p.parent.relative_to(workspace).as_posix()} for p in sorted((workspace/"skills").glob("*/SKILL.md"))]);return 0
