@@ -1,21 +1,30 @@
 id: campaign-planning
 name: Campaign planning
 version: 1.0.0
-description: Draft and review a campaign; does not publish externally.
+description: Draft and review an operational campaign; does not publish to an external system.
 inputs:
-  - id: goal
+  - id: campaign_goal
+    type: text
+    required: true
+  - id: target_audience
     type: text
     required: true
 steps:
-  - id: context
+  - id: collect-context
+    type: skill
+    name: knowledge-query
+    task: Find prior campaigns, reusable rules, known constraints, and unresolved questions.
+  - id: draft-plan
+    type: skill
+    name: campaign-planning
+    task: Draft mechanics, audience, schedule, budget assumptions, risks, and success metrics.
+  - id: validate-plan
     type: agent_task
-    instruction: Search approved historical material and list constraints and unknowns.
-  - id: draft
-    type: agent_task
-    instruction: Draft mechanics, audience, timing, budget assumptions, risks, and success metrics.
-  - id: review
+    instruction: Check consistency, edge cases, dependencies, reward assumptions, and measurement definitions.
+  - id: human-review
     type: user_approval
-    prompt: Approve the plan. Do not publish it.
-  - id: save
+    prompt: Review the plan. Do not publish or configure an external system.
+  - id: save-plan
     type: output
     path: outputs/campaign-plan.md
+    format: markdown

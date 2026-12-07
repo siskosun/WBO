@@ -1,16 +1,10 @@
 # Wanba Business OS (WBO)
 
-A local-first, skill-based workspace for retaining and improving work knowledge, reusable agent Skills, and repeatable Workflows.
-
-WBO is intentionally small: no hosted service, server, database service, multi-user permission system, or separate agent runtime. Existing AI clients provide interaction and orchestration. WBO provides a durable workspace, a small Python CLI, Skills, workflow definitions, and deterministic file utilities.
-
-## Safety boundary
-
-This repository is public. It must contain generic code, documentation, templates, tests, and non-sensitive examples only. Keep company source files, credentials, personal data, raw business data, and confidential conclusions in a separate local workspace.
+WBO is a local-first workspace for retaining work knowledge, reusable Agent Skills, and repeatable Workflows. It is designed for one-person use and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
 
 ## Quick start
 
-Python 3.10+ and Git:
+Requirements: Python 3.10+ and Git.
 
 ```bash
 git clone --recurse-submodules https://github.com/siskosun/WBO.git
@@ -18,49 +12,71 @@ cd WBO
 python -m venv .venv
 # Windows PowerShell: .venv\\Scripts\\Activate.ps1
 # macOS/Linux: source .venv/bin/activate
-python -m pip install -e .
+python -m pip install -e ".[dev,extract]"
 wbo init ~/Wanba-Workspace
-wbo status --workspace ~/Wanba-Workspace
+wbo status -w ~/Wanba-Workspace
+wbo validate -w ~/Wanba-Workspace
 ```
 
-## Commands
+If submodules were not initialized: `git submodule update --init --recursive`.
+
+## Main commands
 
 ```bash
 wbo init <path>
-wbo status -w <path>
-wbo scan -w <path>
-wbo search "retention" -w <path>
-wbo validate -w <path> [--check-secrets]
-wbo skills -w <path>
-wbo workflows -w <path> [--validate]
+wbo status -w <workspace>
+wbo scan -w <workspace>
+wbo ingest <file> -w <workspace>
+wbo note new "Source title" --type source-summary --source materials/source.pdf -w <workspace>
+wbo search "query" -w <workspace>
+wbo query "query" -w <workspace>
+wbo lint -w <workspace>
+wbo correct "new fact" --stale "old claim" -w <workspace>
+wbo validate -w <workspace> --check-secrets
+wbo skills list -w <workspace>
+wbo skills check -w <workspace>
+wbo skills update material-ingest -w <workspace>
+wbo skills update material-ingest --apply -w <workspace>
+wbo skills export <agent-skill-directory> -w <workspace>
+wbo workflows list -w <workspace>
+wbo workflows validate -w <workspace>
+wbo run start <workflow.yaml> -w <workspace>
 ```
+
+Ingest preserves external originals under materials/ and extracts text/assets under raw/. Note creation is additive; it creates a draft note with provenance metadata and updates the category index. AI fills and reviews the semantic content.
+
+Skill updates are preview-only by default. Review the diff before passing --apply; WBO backs up the previous local Skill under .wbo/backups/.
+
+Corrections preview by default. Only add --apply after reviewing the proposed diff. The upstream correction tool requires an explicit --stale claim for applying changes.
+
+## Workspace layout
+
+- `inbox/`, `materials/`: unprocessed source files and preserved originals.
+- `raw/`: extracted source text and assets; ignored by Git by default.
+- `wiki/`: source-linked OKF v0.3 knowledge notes.
+- `skills/`: reusable task expertise and judgment.
+- `workflows/`: ordered procedures, approvals, and outputs.
+- `templates/`: reusable document and workflow templates.
+- `outputs/`: generated work products.
+- `.wbo/`: local configuration, backups, and append-only workflow run events.
+- `manifests/`, `logs/`: local source inventory and ingestion receipts.
+
+WBO init installs six core Skills, two starter Skills, two example Workflows, and templates. It is additive and does not overwrite existing files. It adds ignore rules for local/private workspace data to the workspace .gitignore.
 
 ## Included Skills
 
-- workspace-manager
-- material-ingest
-- knowledge-query
-- work-distill
-- asset-maintenance
-- workflow-runner
+Core: workspace-manager, material-ingest, knowledge-query, work-distill, asset-maintenance, workflow-runner.
 
-`wbo init` copies built-in Skills into the local workspace. Add new department- or role-specific Skills there. Skills describe reusable expertise; Workflows describe ordered steps, approvals, and outputs.
+Starter examples: campaign-planning, test-case-generation.
 
-## Operating loop
+Export Skills into the discovery directory used by your AI client. The destination is configurable; WBO does not assume one client-specific path.
 
-1. Put new files in inbox/ or materials/.
-2. Run wbo scan to record file identity and detect changes.
-3. Use material-ingest to extract and review material.
-4. Store durable source-backed knowledge under knowledge/.
-5. Use knowledge-query before related work.
-6. Use work-distill after substantial work to identify reusable learning.
-7. Update Skills and Workflows only when methods are stable and reusable.
-8. Run wbo validate and review diffs before committing.
+## Knowledge Compiler integration
 
-## Scope and limits
+GoogleCloudPlatform/knowledge-compiler is pinned as a Git submodule at a reviewed commit. WBO delegates PDF/Office extraction, OKF wiki search, lint, and correction to upstream scripts. Upstream code remains in its own submodule with its own Apache-2.0 license and notices.
 
-Built-in search is lightweight BM25 with Chinese character bigrams. It is a discovery aid, not semantic proof. Workflow definitions are validated but interpreted by the workflow-runner Skill; WBO does not execute arbitrary YAML commands. Secret scanning is basic, not complete DLP. No department-specific connectors are bundled. Local materials and outputs must not be committed to this public repository.
+## Safety and scope
 
-## Knowledge Compiler
+This repository is public. Do not commit company source files, credentials, personal or employee data, raw business data, internal URLs, or confidential conclusions. Keep local source files and outputs in the workspace; raw/, inbox/, materials/, outputs/, manifests/, logs/, and .wbo/ are ignored by default.
 
-`vendor/knowledge-compiler` is declared as a submodule to GoogleCloudPlatform/knowledge-compiler. Initialize it with `git submodule update --init --recursive`. The upstream project retains its own license and notices. The first release focuses on a local WBO CLI and Skill framework; upstream extraction integration is a follow-on implementation item.
+WBO ingestion accepts an explicitly supplied local file. It does not crawl directories or fetch arbitrary URLs. Workflow YAML is validated and logged but not executed by the CLI; the workflow-runner Skill interprets steps. The secret scanner is basic, not complete DLP. Hashes prove file identity, not source truth.

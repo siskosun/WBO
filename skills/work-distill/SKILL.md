@@ -1,6 +1,27 @@
 ---
 name: work-distill
-description: Extract reusable knowledge, Skills, Workflows, and templates from completed work.
+description: Extract reusable knowledge, Skills, Workflows, and templates from completed work or a conversation.
+metadata:
+  version: "1.2.0"
 ---
 # Work Distill
-Retain only learning likely to be reused. Facts go to knowledge; reusable expertise and judgment go to Skills; ordered recurring steps go to Workflows; reusable output structures go to templates. Search for existing assets first. A Skill explains how to perform a class of work; a Workflow describes its repeatable sequence. Draft source-linked changes, show diffs, and obtain confirmation before replacing authoritative assets.
+
+Do not turn every conversation into a permanent asset. Retain only learning likely to be reused.
+
+- Business or project fact -> wiki/entities, wiki/sources, or wiki/decisions.
+- Reusable method or rule -> wiki/methods or wiki/concepts.
+- Reusable expertise and judgment -> a Skill.
+- Ordered recurring process with inputs, outputs, and checkpoints -> a Workflow.
+- Reusable output structure -> a template.
+
+Procedure:
+1. Summarize the work outcome and identify durable learning.
+2. Search for existing assets and avoid duplicate Skills or Workflows.
+3. Decide whether the learning is a fact, method, Skill, Workflow, or template.
+4. For a new knowledge note, use wbo note new with the matching type to create frontmatter, provenance, and an index entry. Then write the evidence-backed content.
+5. Draft source-linked changes. A Skill must define when it applies, inputs, procedure, outputs, failure cases, and verification.
+6. A Workflow must define purpose, version, inputs, ordered steps, approvals, outputs, and recovery conditions.
+7. Run wbo validate and wbo lint; show diffs.
+8. Obtain confirmation before replacing authoritative assets or committing.
+
+A single successful case is not enough to promote a method as a generally effective rule. Mark unvalidated practices as draft or experimental.

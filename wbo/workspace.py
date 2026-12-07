@@ -1,23 +1,95 @@
-import os,shutil,json
+from __future__ import annotations
+import os,shutil
 from pathlib import Path
 from .util import write_json
-DIRS=("inbox","materials","knowledge/sources","knowledge/entities","knowledge/concepts","knowledge/methods","knowledge/decisions","skills","workflows","templates","outputs","manifests","logs")
-def builtin():return Path(__file__).resolve().parents[1]/"skills"
-def init(path):
- p=Path(path).expanduser().resolve();p.mkdir(parents=True,exist_ok=True);created=[];installed=[]
- for d in DIRS:
-  q=p/d
-  if not q.exists():q.mkdir(parents=True);created.append(d+"/")
- defaults={"purpose.md":"# Workspace Purpose\nDescribe scope and boundaries. Preserve originals; distinguish facts, calculations, inferences, unknowns.\n","index.md":"# Knowledge Index\nAdd durable entry points here.\n","log.md":"# Change Log\nAppend entries; preserve history.\n",".gitignore":"inbox/\nmaterials/\noutputs/\n*.csv\n*.xlsx\n*.pdf\n.env\n"}
- for n,c in defaults.items():
-  q=p/n
-  if not q.exists():q.write_text(c,encoding="utf-8");created.append(n)
- cfg=p/".wbo/config.json"
- if not cfg.exists():write_json(cfg,{"schema_version":1,"workspace_name":p.name,"source_roots":["inbox","materials"]});created.append(".wbo/config.json")
- for s in builtin().iterdir():
-  if s.is_dir() and (s/"SKILL.md").exists() and not (p/"skills"/s.name).exists():shutil.copytree(s,p/"skills"/s.name);installed.append(s.name)
- return {"workspace":str(p),"created":created,"installed_skills":installed}
-def resolve(path=None):
- p=Path(path or os.environ.get("WBO_WORKSPACE") or Path.cwd()).expanduser().resolve()
- if not (p/".wbo/config.json").is_file():raise ValueError(f"Not a WBO workspace: {p}")
- return p
+
+DIRS=("inbox","materials","raw","wiki/sources","wiki/entities","wiki/concepts","wiki/patterns","wiki/methods","wiki/decisions","wiki/synthesis","skills","workflows","templates","outputs","manifests","logs")
+REQUIRED_IGNORES=("inbox/","materials/","raw/","outputs/","manifests/","logs/",".wbo/")
+DEFAULTS={
+"purpose.md":"""---
+title: WBO Workspace Purpose
+type: teleology
+status: stable
+tags: [wbo, workspace]
+---
+# Purpose
+
+Describe the work this workspace supports, its scope, and its boundaries.
+
+## Principles
+- Preserve original source files.
+- Distinguish facts, calculations, inferences, and unknowns.
+- Keep knowledge, Skills, and Workflows separate.
+- Review substantive changes before updating authoritative assets.
+""",
+"index.md":"""---
+okf_version: "0.3"
+title: WBO Workspace Index
+description: Entry point for this local knowledge workspace.
+---
+
+# Workspace Index
+
+- [Purpose](purpose.md)
+- [Knowledge Wiki](wiki/index.md)
+- [Audit Log](log.md)
+""",
+"log.md":"# Audit Log\n\nAppend dated entries. Preserve historical entries.\n",
+"wiki/index.md":"# Knowledge Wiki\n\nCompiled, source-linked knowledge. Raw source material remains in raw/.\n\n- [Sources](sources/index.md)\n- [Entities](entities/index.md)\n- [Concepts](concepts/index.md)\n- [Patterns](patterns/index.md)\n- [Methods](methods/index.md)\n- [Decisions](decisions/index.md)\n- [Synthesis](synthesis/index.md)\n",
+"wiki/sources/index.md":"# Sources\n\n","wiki/entities/index.md":"# Entities\n\n","wiki/concepts/index.md":"# Concepts\n\n","wiki/patterns/index.md":"# Patterns\n\n","wiki/methods/index.md":"# Methods\n\n","wiki/decisions/index.md":"# Decisions\n\n","wiki/synthesis/index.md":"# Synthesis\n\n",
+".gitignore":"# Local-only source material and runtime state\ninbox/\nmaterials/\nraw/\noutputs/\nmanifests/\nlogs/\n.wbo/\n*.parquet\n*.csv\n*.xlsx\n*.xls\n*.docx\n*.pptx\n*.pdf\n.env\n.env.*\n"
+}
+LEGACY={"sources":"sources","entities":"entities","concepts":"concepts","patterns":"patterns","methods":"methods","decisions":"decisions","synthesis":"synthesis"}
+def _repo_root():return Path(__file__).resolve().parents[1]
+def builtin_skills():return _repo_root()/"skills"
+def _copy_tree_additive(source,target):
+    copied=[]
+    if not source.is_dir() or source.resolve()==target.resolve():return copied
+    target.mkdir(parents=True,exist_ok=True)
+    for item in source.rglob("*"):
+        if not item.is_file() or item.is_symlink():continue
+        dest=target/item.relative_to(source)
+        if not dest.exists():
+            dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(item,dest);copied.append(dest.as_posix())
+    return copied
+def _migrate_legacy(root):
+    copied=[];legacy=root/"knowledge"
+    if not legacy.is_dir():return copied
+    for old,new in LEGACY.items():copied.extend(_copy_tree_additive(legacy/old,root/"wiki"/new))
+    return [Path(path).relative_to(root).as_posix() for path in copied]
+def _ensure_gitignore(root):
+    path=root/".gitignore";existing=path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    missing=[entry for entry in REQUIRED_IGNORES if entry not in existing]
+    if missing:
+        with path.open("a",encoding="utf-8") as handle:
+            if existing and existing[-1]!="":handle.write("\n")
+            handle.write("# WBO local/private workspace data\n"+"\n".join(missing)+"\n")
+    return missing
+def init_workspace(path,name=None,install_skills=True):
+    root=path.expanduser().resolve();root.mkdir(parents=True,exist_ok=True);created=[];installed=[];installed_workflows=[];installed_templates=[]
+    for rel in DIRS:
+        target=root/rel
+        if not target.exists():target.mkdir(parents=True,exist_ok=True);created.append(rel+"/")
+    for rel,content in DEFAULTS.items():
+        target=root/rel
+        if not target.exists():
+            target.parent.mkdir(parents=True,exist_ok=True);target.write_text(content,encoding="utf-8");created.append(rel)
+    config=root/".wbo"/"config.json"
+    if not config.exists():
+        write_json(config,{"schema_version":1,"workspace_name":name or root.name,"source_roots":["inbox","materials"]});created.append(".wbo/config.json")
+    ignore_added=_ensure_gitignore(root);migrated=_migrate_legacy(root)
+    if install_skills:
+        for source in sorted(builtin_skills().iterdir()):
+            if source.is_dir() and (source/"SKILL.md").is_file():
+                target=root/"skills"/source.name
+                if not target.exists():shutil.copytree(source,target);installed.append(source.name)
+        for source in sorted((_repo_root()/"examples").glob("*.yaml")):
+            target=root/"workflows"/source.name
+            if not target.exists():shutil.copy2(source,target);installed_workflows.append(source.name)
+        copied=_copy_tree_additive(_repo_root()/"templates",root/"templates")
+        installed_templates=[Path(item).relative_to(root).as_posix() for item in copied]
+    return {"workspace":str(root),"created":created,"installed_skills":installed,"installed_workflows":installed_workflows,"installed_templates":installed_templates,"migrated_legacy_knowledge":migrated,"gitignore_entries_added":ignore_added}
+def resolve_workspace(explicit=None):
+    root=Path(explicit or os.environ.get("WBO_WORKSPACE") or Path.cwd()).expanduser().resolve()
+    if not root.is_dir() or not (root/".wbo"/"config.json").is_file():raise ValueError(f"Not a WBO workspace: {root}. Run 'wbo init <path>' first.")
+    return root

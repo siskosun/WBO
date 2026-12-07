@@ -1,36 +1,132 @@
-import argparse,json,sys
+from __future__ import annotations
+import argparse,json,shutil,sys
 from pathlib import Path
-from .workspace import init,resolve,builtin
-from .manifest import scan
-from .search import search
-from .validate import check
-from .workflow import load,validate as validate_workflow
+from . import __version__
+from .assets import skill_update
+from .ingest import ingest_source
+from .notes import create_note
+from .kc import run as run_kc,script_path
+from .manifest import scan_sources
+from .runs import finish_run,list_runs,record_step,start_run
+from .search import search_workspace
+from .validate import validate_workspace
+from .workflow import list_workflows
+from .util import sha256_file
+from .workspace import builtin_skills,init_workspace,resolve_workspace
+
+def _parser():
+    parser=argparse.ArgumentParser(prog="wbo",description="Wanba Business OS local workspace tools")
+    parser.add_argument("--version",action="version",version=f"WBO {__version__}")
+    commands=parser.add_subparsers(dest="command",required=True)
+    item=commands.add_parser("init");item.add_argument("path");item.add_argument("--name")
+    for name in ("status","scan","validate"):
+        commands.add_parser(name).add_argument("-w","--workspace")
+    commands.choices["scan"].add_argument("--max-file-mb",type=int,default=100)
+    commands.choices["validate"].add_argument("--check-secrets",action="store_true")
+    item=commands.add_parser("search");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--top",type=int,default=10)
+    item=commands.add_parser("ingest");item.add_argument("source");item.add_argument("-w","--workspace");item.add_argument("--force",action="store_true");item.add_argument("--max-rows",type=int)
+    item=commands.add_parser("query");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--limit",type=int,default=10);item.add_argument("--include-raw",action="store_true")
+    item=commands.add_parser("lint");item.add_argument("-w","--workspace");item.add_argument("--strict",action="store_true");item.add_argument("--strict-drift",action="store_true")
+    item=commands.add_parser("correct");item.add_argument("fact");item.add_argument("-w","--workspace");item.add_argument("--stale");item.add_argument("--target");item.add_argument("--replacement");item.add_argument("--apply",action="store_true")
+    note=commands.add_parser("note");ns=note.add_subparsers(dest="note_command",required=True)
+    item=ns.add_parser("new");item.add_argument("title");item.add_argument("-w","--workspace");item.add_argument("--type",dest="note_type",choices=("source-summary","entity","concept","pattern","method","decision","synthesis"),default="concept");item.add_argument("--source");item.add_argument("--description");item.add_argument("--tag",action="append",default=[])
+    skills=commands.add_parser("skills");ss=skills.add_subparsers(dest="skills_command",required=True)
+    item=ss.add_parser("list");item.add_argument("-w","--workspace")
+    item=ss.add_parser("check");item.add_argument("-w","--workspace")
+    item=ss.add_parser("update");item.add_argument("name");item.add_argument("-w","--workspace");item.add_argument("--apply",action="store_true")
+    item=ss.add_parser("export");item.add_argument("destination");item.add_argument("-w","--workspace");item.add_argument("--name")
+    workflows=commands.add_parser("workflows");ws=workflows.add_subparsers(dest="workflows_command",required=True)
+    item=ws.add_parser("list");item.add_argument("-w","--workspace")
+    item=ws.add_parser("validate");item.add_argument("-w","--workspace")
+    runs=commands.add_parser("run");rs=runs.add_subparsers(dest="run_command",required=True)
+    item=rs.add_parser("start");item.add_argument("workflow");item.add_argument("-w","--workspace");item.add_argument("--input-ref",action="append",default=[])
+    item=rs.add_parser("step");item.add_argument("run_id");item.add_argument("step_id");item.add_argument("--status",required=True,choices=("started","completed","failed","skipped"));item.add_argument("-w","--workspace");item.add_argument("--summary",default="");item.add_argument("--output-ref",default="");item.add_argument("--approval-confirmed",action="store_true")
+    item=rs.add_parser("finish");item.add_argument("run_id");item.add_argument("--status",required=True,choices=("completed","failed","cancelled"));item.add_argument("-w","--workspace");item.add_argument("--summary",default="")
+    item=rs.add_parser("list");item.add_argument("-w","--workspace")
+    return parser
+
+def _emit(value):print(json.dumps(value,ensure_ascii=False,indent=2))
+def _export_skills(source,destination,name=None):
+    destination.mkdir(parents=True,exist_ok=True);folders=[source/name] if name else sorted(source.iterdir());copied=[]
+    for folder in folders:
+        if not folder.is_dir() or not (folder/"SKILL.md").is_file():
+            if name:raise FileNotFoundError(f"Skill not found: {name}")
+            continue
+        target=destination/folder.name
+        if target.exists():raise FileExistsError(f"Refusing to overwrite existing Skill: {target}")
+        shutil.copytree(folder,target);copied.append(folder.name)
+    return {"destination":str(destination.resolve()),"copied":copied}
+
+def _compare_skills(builtin,installed):
+    result=[]
+    builtin_names={p.name for p in builtin.iterdir() if p.is_dir() and (p/"SKILL.md").is_file()}
+    installed_names={p.name for p in installed.iterdir() if p.is_dir() and (p/"SKILL.md").is_file()}
+    for name in sorted(builtin_names|installed_names):
+        source=builtin/name;target=installed/name
+        if not source.exists():
+            result.append({"name":name,"status":"local_only"});continue
+        if not target.exists():
+            result.append({"name":name,"status":"missing"});continue
+        def hashes(root):
+            return {p.relative_to(root).as_posix():sha256_file(p) for p in root.rglob("*") if p.is_file() and not p.is_symlink()}
+        a=hashes(source);b=hashes(target);changed=sorted(path for path in set(a)|set(b) if a.get(path)!=b.get(path))
+        result.append({"name":name,"status":"current" if not changed else "modified","changed_files":changed})
+    return {"skills":result,"summary":{"current":sum(x["status"]=="current" for x in result),"modified":sum(x["status"]=="modified" for x in result),"missing":sum(x["status"]=="missing" for x in result),"local_only":sum(x["status"]=="local_only" for x in result)}}
 
 def main(argv=None):
- p=argparse.ArgumentParser(prog="wbo");p.add_argument("--version",action="version",version="WBO 0.1.0");s=p.add_subparsers(dest="cmd",required=True)
- x=s.add_parser("init");x.add_argument("path")
- for n in ("status","scan","validate","skills","workflows"):
-  x=s.add_parser(n);x.add_argument("-w","--workspace")
- x=s.choices["validate"];x.add_argument("--check-secrets",action="store_true")
- x=s.choices["search"] if "search" in s.choices else s.add_parser("search");x.add_argument("query");x.add_argument("-w","--workspace");x.add_argument("--top",type=int,default=10)
- x=s.choices["workflows"];x.add_argument("--validate",action="store_true")
- a=p.parse_args(argv)
- try:
-  if a.cmd=="init":r=init(a.path);code=0
-  else:
-   w=resolve(getattr(a,"workspace",None));code=0
-   if a.cmd=="scan":r=scan(w)
-   elif a.cmd=="status":r={"workspace":str(w),"skills":len(list((w/"skills").glob("*/SKILL.md"))),"knowledge_files":len(list((w/"knowledge").rglob("*.md"))),"workflows":len(list((w/"workflows").rglob("*.yaml")))}
-   elif a.cmd=="skills":r=[str(x.parent.relative_to(w)) for x in (w/"skills").glob("*/SKILL.md")]
-   elif a.cmd=="search":r=search(w,a.query,a.top)
-   elif a.cmd=="validate":r=check(w,a.check_secrets);code=0 if r["ok"] else 1
-   else:
-    r=[];errors=[]
-    for f in list((w/"workflows").rglob("*.yaml"))+list((w/"workflows").rglob("*.yml")):
-     try:
-      data=load(f);errs=validate_workflow(data,w);r.append({"path":str(f.relative_to(w)),"id":data.get("id"),"ok":not errs});errors.extend({"path":str(f.relative_to(w)),"message":e} for e in errs)
-     except Exception as e:errors.append({"path":str(f.relative_to(w)),"message":str(e)})
-    if a.validate:r={"ok":not errors,"items":r,"errors":errors};code=0 if not errors else 1
-  print(json.dumps(r,ensure_ascii=False,indent=2));return code
- except Exception as e:print(f"wbo: {e}",file=sys.stderr);return 2
+    args=_parser().parse_args(argv)
+    try:
+        if args.command=="init":_emit(init_workspace(Path(args.path),args.name));return 0
+        workspace=resolve_workspace(getattr(args,"workspace",None))
+        if args.command=="status":
+            manifest=workspace/"manifests"/"sources.json"
+            summary=json.loads(manifest.read_text(encoding="utf-8")).get("summary") if manifest.exists() else None
+            _emit({"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file()),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file()),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":len(list((workspace/"workflows").glob("*.yaml")))+len(list((workspace/"workflows").glob("*.yml"))),"source_manifest":summary});return 0
+        if args.command=="scan":
+            if args.max_file_mb<1:raise ValueError("--max-file-mb must be positive")
+            _emit(scan_sources(workspace,args.max_file_mb));return 0
+        if args.command=="ingest":_emit(ingest_source(workspace,args.source,args.force,args.max_rows));return 0
+        if args.command=="note":
+            _emit(create_note(workspace,args.title,args.note_type,args.source,args.description,args.tag));return 0
+        if args.command=="search":_emit(search_workspace(workspace,args.query,args.top));return 0
+        if args.command=="query":
+            command=[args.query,"--vault",str(workspace),"--limit",str(args.limit),"--json"]
+            if args.include_raw:command.append("--include-raw")
+            script_path("query")
+            return run_kc("query",command)
+        if args.command=="lint":
+            command=[str(workspace),"--json"]
+            if args.strict:command.append("--strict")
+            if args.strict_drift:command.append("--strict-drift")
+            return run_kc("lint",command)
+        if args.command=="correct":
+            command=[args.fact,"--vault-path",str(workspace),"--json"]
+            if args.stale:command.extend(["--stale",args.stale])
+            if args.target:command.extend(["--target",args.target])
+            if args.replacement:command.extend(["--replacement",args.replacement])
+            if args.apply:command.append("--apply")
+            return run_kc("correct",command)
+        if args.command=="validate":
+            result=validate_workspace(workspace,args.check_secrets);_emit(result);return 0 if result["ok"] else 1
+        if args.command=="skills":
+            if args.skills_command=="list":
+                _emit([{"name":p.parent.name,"path":p.parent.relative_to(workspace).as_posix()} for p in sorted((workspace/"skills").glob("*/SKILL.md"))]);return 0
+            if args.skills_command=="check":
+                _emit(_compare_skills(builtin_skills(),workspace/"skills"));return 0
+            if args.skills_command=="update":
+                _emit(skill_update(workspace,builtin_skills(),args.name,args.apply));return 0
+            _emit(_export_skills(workspace/"skills",Path(args.destination).expanduser(),args.name));return 0
+        if args.command=="workflows":
+            items=list_workflows(workspace)
+            if args.workflows_command=="list":_emit(items);return 0
+            _emit({"ok":all(item["ok"] for item in items),"items":items});return 0 if all(item["ok"] for item in items) else 1
+        if args.command=="run":
+            if args.run_command=="start":_emit(start_run(workspace,args.workflow,args.input_ref));return 0
+            if args.run_command=="step":_emit(record_step(workspace,args.run_id,args.step_id,args.status,args.summary,args.output_ref,args.approval_confirmed));return 0
+            if args.run_command=="finish":_emit(finish_run(workspace,args.run_id,args.status,args.summary));return 0
+            _emit(list_runs(workspace));return 0
+    except Exception as exc:
+        print(f"wbo: {exc}",file=sys.stderr);return 2
+    return 2
+
 if __name__=="__main__":raise SystemExit(main())
