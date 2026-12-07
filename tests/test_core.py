@@ -10,6 +10,7 @@ def test_init_is_additive_and_installs_skills_and_examples(tmp_path):
     assert (root/"wiki/index.md").is_file()
     assert "material-ingest" in result["installed_skills"]
     assert "campaign-planning-workflow.yaml" in result["installed_workflows"]
+    assert "resource-inventory-review.yaml" in result["installed_workflows"]
     original=(root/"purpose.md").read_text(encoding="utf-8")
     (root/"purpose.md").write_text("user content",encoding="utf-8")
     init_workspace(root)
