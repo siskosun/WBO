@@ -24,5 +24,6 @@ wbo run approve <run_id> <step_id> --actor HUMAN_ID [-w WORKSPACE]
 wbo run finish <run_id> --status completed|failed|cancelled [--summary TEXT] [-w WORKSPACE]
 wbo run resume <run_id> [-w WORKSPACE]
 wbo run list [-w WORKSPACE]
+wbo run anchor [-w WORKSPACE]
 ```
 Use the workflow and path-input snapshots returned by run start/show. Required steps cannot be skipped. Ask the human to run the interactive approve command; never do so on their behalf. Use the exact resolved_outputs path and verify output hashes at finish. For secret inputs, pass -i token=@env:VARIABLE_NAME. A terminal challenge is an audit safeguard, not strong identity authentication.

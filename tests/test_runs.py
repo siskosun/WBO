@@ -99,11 +99,16 @@ def test_cli_exact_commands(tmp_path,monkeypatch,capsys):
     assert main(["run","finish",rid,"--status","cancelled"])==0
 
 def test_run_anchor_reports_chain_tip(tmp_path):
+    import json
     from wbo.runs import anchor_runs
     workspace=tmp_path/"workspace";init_workspace(workspace)
     empty=anchor_runs(workspace)
     assert empty["event_count"]==0
     assert empty["tip_sha256"]=="0"*64
     _workflow(workspace)
-    run=start_run(workspace,"sample.yaml",{"goal":"draft","request":"inbox/request.md"}) if (workspace/"inbox/request.md").exists() else None
-    assert run is None
+    request=workspace/"inbox"/"request.md";request.write_text("source",encoding="utf-8")
+    start_run(workspace,"sample.yaml",{"goal":"draft","request":"inbox/request.md"})
+    anchor=anchor_runs(workspace)
+    events=[json.loads(line) for line in (workspace/".wbo"/"runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert anchor["event_count"]==1
+    assert anchor["tip_sha256"]==events[-1]["event_sha256"]
