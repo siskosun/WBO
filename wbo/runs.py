@@ -140,13 +140,14 @@ def approve_step(workspace,run_id,step_id,actor):
     step=next((s for s in data["steps"] if s["id"]==step_id),None)
     if not step or step["type"]!="user_approval" or _latest(events).get(step_id,{}).get("status")!="started":
         raise ValueError("Approval step must be started before approval")
-    if any(e.get("event")=="approval_granted" and e.get("step_id")==step_id for e in events):raise ValueError("Approval already recorded")
+    attempt=_latest(events)[step_id]["event_sha256"]
+    if any(e.get("event")=="approval_granted" and e.get("step_id")==step_id and e.get("step_start_sha256")==attempt for e in events):raise ValueError("Approval already recorded")
     if not sys.stdin.isatty():raise ValueError("Approval requires an interactive terminal")
     if not actor.strip() or len(actor)>100:raise ValueError("Human actor identifier required")
     challenge=f"APPROVE {run_id[:8]} {step_id}"
     print(f"Human approval requested: {step['prompt']}",file=sys.stderr)
     if input(f"Type exactly '{challenge}' to approve: ").strip()!=challenge:raise ValueError("Approval not recorded")
-    return _append(workspace,{"at":_now(),"event":"approval_granted","run_id":run_id,"step_id":step_id,"actor":actor,"confirmation_method":"interactive-terminal"})
+    return _append(workspace,{"at":_now(),"event":"approval_granted","run_id":run_id,"step_id":step_id,"actor":actor,"confirmation_method":"interactive-terminal","step_start_sha256":attempt})
 
 @_locked
 def record_step(workspace,run_id,step_id,status,summary="",output_ref=""):
@@ -161,7 +162,7 @@ def record_step(workspace,run_id,step_id,status,summary="",output_ref=""):
         if any(latest.get(s["id"],{}).get("status") not in {"completed","skipped"} for s in steps[:index]):raise ValueError("Earlier workflow steps are not complete")
     elif last!="started":raise ValueError("Step must be marked started first")
     if status=="skipped" and (step.get("required",True) or step["type"]=="user_approval"):raise ValueError("Required or approval step cannot be skipped")
-    if status=="completed" and step["type"]=="user_approval" and not any(e.get("event")=="approval_granted" and e.get("step_id")==step_id for e in events):raise ValueError("No recorded interactive human approval")
+    if status=="completed" and step["type"]=="user_approval" and not any(e.get("event")=="approval_granted" and e.get("step_id")==step_id and e.get("step_start_sha256")==latest[step_id]["event_sha256"] for e in events):raise ValueError("No recorded interactive human approval for this attempt")
     event={"at":_now(),"event":"step","run_id":run_id,"step_id":step_id,"status":status}
     if summary:event["summary"]=summary[:2000]
     if step["type"]=="output" and status=="completed":

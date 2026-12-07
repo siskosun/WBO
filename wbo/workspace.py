@@ -1,7 +1,7 @@
 from __future__ import annotations
 import os,shutil
 from pathlib import Path
-from .util import write_json
+from .util import write_json,safe_path
 
 DIRS=("inbox","materials","raw","wiki/sources","wiki/entities","wiki/concepts","wiki/patterns","wiki/methods","wiki/decisions","wiki/synthesis","skills","workflows","templates","outputs","manifests","logs")
 REQUIRED_IGNORES=("inbox/","materials/","raw/","outputs/","manifests/","logs/",".wbo/")
@@ -46,20 +46,21 @@ def builtin_skills():return _repo_root()/"skills"
 def _copy_tree_additive(source,target):
     copied=[]
     if not source.is_dir() or source.resolve()==target.resolve():return copied
+    if target.is_symlink():raise ValueError(f"Symbolic link is not allowed: {target}")
     target.mkdir(parents=True,exist_ok=True)
     for item in source.rglob("*"):
         if not item.is_file() or item.is_symlink():continue
-        dest=target/item.relative_to(source)
+        dest=safe_path(target,item.relative_to(source))
         if not dest.exists():
             dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(item,dest);copied.append(dest.as_posix())
     return copied
 def _migrate_legacy(root):
-    copied=[];legacy=root/"knowledge"
+    copied=[];legacy=safe_path(root,"knowledge")
     if not legacy.is_dir():return copied
-    for old,new in LEGACY.items():copied.extend(_copy_tree_additive(legacy/old,root/"wiki"/new))
+    for old,new in LEGACY.items():copied.extend(_copy_tree_additive(safe_path(legacy,old),safe_path(root,"wiki/"+new)))
     return [Path(path).relative_to(root).as_posix() for path in copied]
 def _ensure_gitignore(root):
-    path=root/".gitignore";existing=path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    path=safe_path(root,".gitignore");existing=path.read_text(encoding="utf-8").splitlines() if path.exists() else []
     missing=[entry for entry in REQUIRED_IGNORES if entry not in existing]
     if missing:
         with path.open("a",encoding="utf-8") as handle:
@@ -72,33 +73,33 @@ def init_workspace(path,name=None,install_skills=True):
         raise ValueError("Create the workspace outside the WBO source checkout.")
     root.mkdir(parents=True,exist_ok=True);created=[];installed=[];installed_workflows=[];installed_templates=[]
     for rel in DIRS:
-        target=root/rel
+        target=safe_path(root,rel)
         if not target.exists():target.mkdir(parents=True,exist_ok=True);created.append(rel+"/")
     for rel,content in DEFAULTS.items():
-        target=root/rel
+        target=safe_path(root,rel)
         if not target.exists():
             target.parent.mkdir(parents=True,exist_ok=True);target.write_text(content,encoding="utf-8");created.append(rel)
-    agents=root/"AGENTS.md"
+    agents=safe_path(root,"AGENTS.md")
     if agents.is_symlink():raise ValueError("Workspace AGENTS.md must not be a symbolic link.")
     if not agents.exists():
         shutil.copy2(_repo_root()/"templates"/"AGENTS.md",agents)
         created.append("AGENTS.md")
-    config=root/".wbo"/"config.json"
+    config=safe_path(root,".wbo/config.json")
     if not config.exists():
         write_json(config,{"schema_version":1,"workspace_name":name or root.name,"source_roots":["inbox","materials"]});created.append(".wbo/config.json")
     ignore_added=_ensure_gitignore(root);migrated=_migrate_legacy(root)
     if install_skills:
         for source in sorted(builtin_skills().iterdir()):
             if source.is_dir() and (source/"SKILL.md").is_file():
-                target=root/"skills"/source.name
+                target=safe_path(root,"skills/"+source.name)
                 if not target.exists():shutil.copytree(source,target);installed.append(source.name)
         for source in sorted((_repo_root()/"examples").glob("*.yaml")):
-            target=root/"workflows"/source.name
+            target=safe_path(root,"workflows/"+source.name)
             if not target.exists():shutil.copy2(source,target);installed_workflows.append(source.name)
-        copied=_copy_tree_additive(_repo_root()/"templates",root/"templates")
+        copied=_copy_tree_additive(_repo_root()/"templates",safe_path(root,"templates"))
         installed_templates=[Path(item).relative_to(root).as_posix() for item in copied]
     return {"workspace":str(root),"created":created,"installed_skills":installed,"installed_workflows":installed_workflows,"installed_templates":installed_templates,"migrated_legacy_knowledge":migrated,"gitignore_entries_added":ignore_added}
 def resolve_workspace(explicit=None):
     root=Path(explicit or os.environ.get("WBO_WORKSPACE") or Path.cwd()).expanduser().resolve()
-    if not root.is_dir() or not (root/".wbo"/"config.json").is_file():raise ValueError(f"Not a WBO workspace: {root}. Run 'wbo init <path>' first.")
+    if not root.is_dir() or not safe_path(root,".wbo/config.json").is_file():raise ValueError(f"Not a WBO workspace: {root}. Run 'wbo init <path>' first.")
     return root
