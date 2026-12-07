@@ -17,6 +17,18 @@ jobs:
       - run: pytest vendor/knowledge-compiler/tests
       - run: wbo --version
       - run: wbo init "$RUNNER_TEMP/wbo-smoke"
+      - name: Verify native Agent bootstrap
+        run: |
+          export WBO_WORKSPACE="$RUNNER_TEMP/wbo-smoke"
+          export WBO_SKILLS_DIR="$RUNNER_TEMP/agent-skills"
+          test -s "$WBO_WORKSPACE/AGENTS.md"
+          wbo status
+          wbo review list
+          wbo skills targets
+          wbo skills export --auto --sync
+          test ! -e "$WBO_SKILLS_DIR/workflow-runner/SKILL.md"
+          wbo skills export --auto --sync --apply
+          test -s "$WBO_SKILLS_DIR/workflow-runner/SKILL.md"
       - run: printf '# CI source\nA source fixture.\n' > "$RUNNER_TEMP/wbo-smoke/materials/source.md"
       - run: wbo ingest "$RUNNER_TEMP/wbo-smoke/materials/source.md" -w "$RUNNER_TEMP/wbo-smoke"
       - run: wbo note new "CI source summary" --type source-summary --source materials/source.md -w "$RUNNER_TEMP/wbo-smoke"

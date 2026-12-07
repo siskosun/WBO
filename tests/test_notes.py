@@ -13,7 +13,9 @@ def test_create_source_note_with_provenance_and_indexes(tmp_path):
     frontmatter=text.split("---",2)[1]
     data=yaml.safe_load(frontmatter)
     assert data["type"]=="source-summary"
-    assert data["sources"][0]["resource"]=="/materials/prior-campaign.md"
+    assert data["sources"][0]["resource"].startswith("/materials/src-")
+    assert data["sources"][0]["version"]==result["source_sha256"]
+    assert (workspace/data["sources"][0]["resource"].lstrip("/")).is_file()
     assert result["source_sha256"] is not None
     assert "SHA-256" in text
     assert "Prior-Campaign-Review.md" in (workspace/result["index"]).read_text(encoding="utf-8")

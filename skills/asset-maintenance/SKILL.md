@@ -2,11 +2,11 @@
 name: asset-maintenance
 description: Review and maintain WBO knowledge notes, Skills, Workflows, and templates; identify stale, duplicate, or conflicting assets.
 metadata:
-  version: "1.3.0"
+  version: "1.4.0"
 ---
 # Asset Maintenance
 
-1. Run wbo scan and inspect source-manifest changes.
+1. Run wbo scan and inspect source-manifest changes. Run wbo review list; pending source-version reviews require explicit human resolution. Preserve historical references when they remain applicable.
 2. Run wbo validate --check-secrets and wbo lint. Treat secret scan results as leads for manual review, not complete DLP.
 3. Run wbo skills check to compare workspace Skills with the WBO built-in versions.
 4. For a changed Skill, run wbo skills update <name> to inspect the diff. This is preview-only. After reviewing and obtaining confirmation, run wbo skills update <name> --apply. WBO creates a local backup before replacing the Skill.

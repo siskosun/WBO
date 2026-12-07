@@ -4,7 +4,7 @@
 
 Knowledge notes use Markdown with YAML frontmatter. Recommended fields: title, type, status, created, updated, sources, aliases, and stale_after. Record source date, retrieval date, scope, and limitations when relevant. A SHA-256 hash identifies bytes, not truth.
 
-Use `wbo note new <title> --type <type> --source <workspace-relative-path>` to create an additive draft note. It creates provenance metadata and updates the matching category index. Supported types: source-summary, entity, concept, pattern, method, decision, synthesis. The AI fills the semantic content and must preserve the distinction between facts, calculations, inferences, and unknowns.
+Use `wbo note new <title> --type <type> --source <workspace-relative-path>` to create an additive draft note. It creates provenance metadata and updates the matching category index. Supported types: source-summary, entity, concept, pattern, method, decision, synthesis. The AI fills the semantic content and must preserve the distinction between facts, calculations, inferences, and unknowns. Each registered source reference includes an ID and exact content version. Source updates create pending review entries. A human uses wbo review resolve with --source-id, --disposition historical|revised, and --actor; historical keeps the old reference, revised confirms the updated version.
 
 ## Skills
 
@@ -22,4 +22,4 @@ Workflow YAML lives under workflows/ and requires id, name, version, description
 - tool_call: named tool available to the Agent.
 - output: workspace-relative output path.
 
-WBO validates workflow definitions and records execution events. The AI Agent interprets the workflow; WBO does not execute arbitrary YAML commands. User-approval steps cannot be completed or skipped in the run log without an explicit confirmation flag.
+WBO validates workflow definitions and records hash-chained execution events. Inputs can be text, number, boolean, JSON, path or secret; required values must be supplied. At run start WBO freezes the definition and path inputs, records script hashes and resolves per-run output locations under outputs/runs/. The AI Agent interprets the workflow; WBO does not execute arbitrary YAML commands. User-approval steps require a separate interactive approval for the current attempt and cannot be skipped. Completing an output step requires an actual file; finishing a run rechecks recorded output hashes. This is a local audit mechanism, not strong authentication against a process with the same filesystem permissions.

@@ -1,5 +1,5 @@
 from __future__ import annotations
-import difflib,shutil,uuid
+import difflib,shutil,uuid,os
 from datetime import datetime,timezone
 from pathlib import Path
 from .util import sha256_file
@@ -50,3 +50,62 @@ def skill_update(workspace,builtin_root,name,apply=False):
         if temp.exists():shutil.rmtree(temp)
         raise
     return {"status":"updated","name":name,"changed_files":changed,"backup":backup.relative_to(workspace).as_posix() if backup else None}
+
+def detect_skill_targets():
+    override=os.environ.get("WBO_SKILLS_DIR")
+    if override:return [{"client":"WBO_SKILLS_DIR","path":str(Path(override).expanduser().resolve())}]
+    home=Path.home()
+    candidates=[("Agent Skills",home/".agents"/"skills"),("Codex",Path(os.environ.get("CODEX_HOME",str(home/".codex")))/"skills"),("Claude Code",home/".claude"/"skills"),("Cursor",home/".cursor"/"skills"),("Gemini CLI",home/".gemini"/"skills")]
+    found=[];seen=set()
+    for label,path in candidates:
+        if path.is_symlink():continue
+        if (path.is_dir() or path.parent.is_dir()) and path.resolve() not in seen:
+            seen.add(path.resolve());found.append({"client":label,"path":str(path.resolve())})
+    return found
+
+def export_skills(workspace,destination,name=None,sync=False,apply=False):
+    if name and ("/" in name or "\\" in name or name in {".",".."}):raise ValueError("Invalid Skill name")
+    source_root=workspace/"skills"
+    if source_root.is_symlink() or destination.is_symlink():raise ValueError("Unsafe Skill directory")
+    if destination.resolve()==source_root.resolve() or destination.resolve().is_relative_to(source_root.resolve()):
+        raise ValueError("Export destination must be outside workspace skills/")
+    folders=[source_root/name] if name else sorted(source_root.iterdir());results=[]
+    for source in folders:
+        if not source.is_dir() or not (source/"SKILL.md").is_file():
+            if name:raise FileNotFoundError(f"Skill not found: {name}")
+            continue
+        target=destination/source.name
+        if _contains_symlink(source) or (target.exists() and _contains_symlink(target)):raise ValueError("Linked Skill trees are not supported")
+        a=_tree_hashes(source);b=_tree_hashes(target) if target.is_dir() else {}
+        changed=sorted(k for k in a if a[k]!=b.get(k))
+        if target.exists() and not sync:
+            results.append({"name":source.name,"status":"exists","path":str(target)});continue
+        item={"name":source.name,"status":"preview" if changed else "current","path":str(target),"changed_files":changed,"local_only_preserved":sorted(set(b)-set(a))}
+        if changed and not apply:
+            diff=[]
+            for relative in changed:
+                try:
+                    old=(target/relative).read_text(encoding="utf-8").splitlines(keepends=True) if (target/relative).is_file() else []
+                    new=(source/relative).read_text(encoding="utf-8").splitlines(keepends=True)
+                    diff.extend(difflib.unified_diff(old,new,fromfile="current/"+relative,tofile="proposed/"+relative))
+                except UnicodeDecodeError:diff.append("Binary change: "+relative+"\n")
+            item["diff"]="".join(diff)
+        if changed and apply:
+            destination.mkdir(parents=True,exist_ok=True)
+            stage=destination/(".wbo-stage-"+uuid.uuid4().hex);backup=None
+            try:
+                if target.exists():
+                    if not target.is_dir():raise ValueError("Skill target is not a directory")
+                    shutil.copytree(target,stage);shutil.copytree(source,stage,dirs_exist_ok=True)
+                    backup=destination/".wbo-backups"/source.name/uuid.uuid4().hex
+                    backup.parent.mkdir(parents=True,exist_ok=True);target.rename(backup)
+                else:shutil.copytree(source,stage)
+                stage.rename(target);item["status"]="synced" if backup else "exported"
+                if backup:item["backup"]=str(backup)
+            except Exception:
+                if backup and backup.exists() and not target.exists():backup.rename(target)
+                raise
+            finally:
+                if stage.exists():shutil.rmtree(stage,ignore_errors=True)
+        results.append(item)
+    return {"destination":str(destination.resolve()),"skills":results}

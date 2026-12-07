@@ -1,6 +1,8 @@
 import re
 from urllib.parse import unquote
 from .workflow import list_workflows
+from .source_registry import load_registry,verify_version,verify_reference
+from .review import list_reviews
 import yaml
 FM=re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|$)",re.S)
 LINK=re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
@@ -25,6 +27,18 @@ def validate_workspace(workspace,check_secrets=False):
             if data.get("name") and data["name"]!=folder.name:errors.append({"path":str(path.relative_to(workspace)),"message":"name must match Skill directory"})
     for item in list_workflows(workspace):
         for message in item.get("errors",[]):errors.append({"path":item["path"],"message":message})
+    try:
+        registry=load_registry(workspace)
+        for source in registry["sources"]:
+            for version in source["versions"]:
+                for message in verify_version(workspace,version):
+                    errors.append({"path":version["original_path"],"message":message})
+        review=list_reviews(workspace)
+        for row in review["pending_review"]:
+            warnings.append({"path":row["note"],"message":f"Source update requires review: {row['source_id']} {row['referenced_version'][:12]} -> {row['latest_version'][:12]}"})
+    except (ValueError,KeyError,TypeError,OSError) as exc:
+        errors.append({"path":"manifests/source-registry.json","message":str(exc)})
+        registry={"sources":[]}
     wiki=workspace/"wiki"
     if wiki.exists():
         for path in wiki.rglob("*.md"):
@@ -33,7 +47,18 @@ def validate_workspace(workspace,check_secrets=False):
             if text.startswith("---"):
                 data,err=_frontmatter(path)
                 if err:errors.append({"path":str(path.relative_to(workspace)),"message":err})
-                elif not data.get("title"):errors.append({"path":str(path.relative_to(workspace)),"message":"knowledge frontmatter missing title"})
+                else:
+                    relative=path.relative_to(workspace).as_posix()
+                    if not data.get("title"):errors.append({"path":relative,"message":"knowledge frontmatter missing title"})
+                    refs=data.get("sources",[])
+                    if not isinstance(refs,list):errors.append({"path":relative,"message":"sources must be a list"})
+                    else:
+                        for ref in refs:
+                            if not isinstance(ref,dict):
+                                errors.append({"path":relative,"message":"source reference must be a mapping"});continue
+                            source,messages=verify_reference(registry,ref)
+                            for message in messages:
+                                (errors if ref.get("version") else warnings).append({"path":relative,"message":message})
             for target in LINK.findall(text):
                 target=target.strip().strip("<>")
                 if not target or target.startswith(("#","http://","https://","mailto:","data:")):continue
@@ -43,7 +68,7 @@ def validate_workspace(workspace,check_secrets=False):
                 if not resolved.is_relative_to(workspace.resolve()):errors.append({"path":str(path.relative_to(workspace)),"message":f"link escapes workspace: {target}"})
                 elif not resolved.exists():errors.append({"path":str(path.relative_to(workspace)),"message":f"broken local link: {target}"})
     if check_secrets:
-        for folder in ("wiki","knowledge","skills","workflows","templates"):
+        for folder in ("wiki","knowledge","skills","workflows","templates","raw","materials","inbox","outputs"):
             root=workspace/folder
             if not root.exists():continue
             for path in root.rglob("*"):

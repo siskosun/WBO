@@ -2,15 +2,17 @@ from __future__ import annotations
 import argparse,json,shutil,sys
 from pathlib import Path
 from . import __version__
-from .assets import skill_update
-from .ingest import ingest_source
+from .assets import skill_update,detect_skill_targets,export_skills
+from .ingest import ingest_source,ingest_pending
+from .source_registry import load_registry
+from .review import list_reviews,resolve_review
 from .notes import create_note
-from .kc import run as run_kc,script_path
+from .kc import run as run_kc,script_path,correct_workspace
 from .manifest import scan_sources
-from .runs import finish_run,list_runs,record_step,start_run
+from .runs import approve_step,finish_run,list_runs,record_step,start_run,show_run
 from .search import search_workspace
 from .validate import validate_workspace
-from .workflow import list_workflows
+from .workflow import list_workflows,load_workflow
 from .util import sha256_file
 from .workspace import builtin_skills,init_workspace,resolve_workspace
 
@@ -23,24 +25,31 @@ def _parser():
         commands.add_parser(name).add_argument("-w","--workspace")
     commands.choices["scan"].add_argument("--max-file-mb",type=int,default=100)
     commands.choices["validate"].add_argument("--check-secrets",action="store_true")
-    item=commands.add_parser("search");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--top",type=int,default=10)
-    item=commands.add_parser("ingest");item.add_argument("source");item.add_argument("-w","--workspace");item.add_argument("--force",action="store_true");item.add_argument("--max-rows",type=int)
+    item=commands.add_parser("search");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--top",type=int,default=10);item.add_argument("--scope",choices=("all","wiki","raw","skills","workflows","templates","outputs"),default="all")
+    item=commands.add_parser("ingest");item.add_argument("source",nargs="?");item.add_argument("-w","--workspace");item.add_argument("--force",action="store_true");item.add_argument("--max-rows",type=int);item.add_argument("--pending",action="store_true");item.add_argument("--historical",action="store_true");item.add_argument("--timeout",type=int,default=300)
     item=commands.add_parser("query");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--limit",type=int,default=10);item.add_argument("--include-raw",action="store_true")
     item=commands.add_parser("lint");item.add_argument("-w","--workspace");item.add_argument("--strict",action="store_true");item.add_argument("--strict-drift",action="store_true")
     item=commands.add_parser("correct");item.add_argument("fact");item.add_argument("-w","--workspace");item.add_argument("--stale");item.add_argument("--target");item.add_argument("--replacement");item.add_argument("--apply",action="store_true")
     note=commands.add_parser("note");ns=note.add_subparsers(dest="note_command",required=True)
-    item=ns.add_parser("new");item.add_argument("title");item.add_argument("-w","--workspace");item.add_argument("--type",dest="note_type",choices=("source-summary","entity","concept","pattern","method","decision","synthesis"),default="concept");item.add_argument("--source");item.add_argument("--description");item.add_argument("--tag",action="append",default=[])
+    item=ns.add_parser("new");item.add_argument("title");item.add_argument("-w","--workspace");item.add_argument("--type",dest="note_type",choices=("source-summary","entity","concept","pattern","method","decision","synthesis"),default="concept");item.add_argument("--source",action="append");item.add_argument("--description");item.add_argument("--tag",action="append",default=[])
+    review=commands.add_parser("review");rv=review.add_subparsers(dest="review_command",required=True)
+    item=rv.add_parser("list");item.add_argument("-w","--workspace")
+    item=rv.add_parser("resolve");item.add_argument("note");item.add_argument("--source-id",required=True);item.add_argument("--disposition",choices=("historical","revised"),required=True);item.add_argument("--actor",required=True);item.add_argument("-w","--workspace")
     skills=commands.add_parser("skills");ss=skills.add_subparsers(dest="skills_command",required=True)
     item=ss.add_parser("list");item.add_argument("-w","--workspace")
     item=ss.add_parser("check");item.add_argument("-w","--workspace")
     item=ss.add_parser("update");item.add_argument("name");item.add_argument("-w","--workspace");item.add_argument("--apply",action="store_true")
-    item=ss.add_parser("export");item.add_argument("destination");item.add_argument("-w","--workspace");item.add_argument("--name")
+    item=ss.add_parser("export");item.add_argument("destination",nargs="?");item.add_argument("-w","--workspace");item.add_argument("--name");item.add_argument("--auto",action="store_true");item.add_argument("--sync",action="store_true");item.add_argument("--apply",action="store_true")
+    ss.add_parser("targets")
     workflows=commands.add_parser("workflows");ws=workflows.add_subparsers(dest="workflows_command",required=True)
     item=ws.add_parser("list");item.add_argument("-w","--workspace")
     item=ws.add_parser("validate");item.add_argument("-w","--workspace")
     runs=commands.add_parser("run");rs=runs.add_subparsers(dest="run_command",required=True)
-    item=rs.add_parser("start");item.add_argument("workflow");item.add_argument("-w","--workspace");item.add_argument("--input-ref",action="append",default=[])
-    item=rs.add_parser("step");item.add_argument("run_id");item.add_argument("step_id");item.add_argument("--status",required=True,choices=("started","completed","failed","skipped"));item.add_argument("-w","--workspace");item.add_argument("--summary",default="");item.add_argument("--output-ref",default="");item.add_argument("--approval-confirmed",action="store_true")
+    item=rs.add_parser("start");item.add_argument("workflow");item.add_argument("-w","--workspace");item.add_argument("-i","--input",action="append",default=[],metavar="KEY=VALUE");item.add_argument("--input-ref",action="append",default=[])
+    item=rs.add_parser("step");item.add_argument("run_id");item.add_argument("step_id");item.add_argument("--status",required=True,choices=("started","completed","failed","skipped"));item.add_argument("-w","--workspace");item.add_argument("--summary",default="");item.add_argument("--output-ref",default="")
+    item=rs.add_parser("approve");item.add_argument("run_id");item.add_argument("step_id");item.add_argument("--actor",required=True);item.add_argument("-w","--workspace")
+    for command in ("show","resume"):
+        item=rs.add_parser(command);item.add_argument("run_id");item.add_argument("-w","--workspace")
     item=rs.add_parser("finish");item.add_argument("run_id");item.add_argument("--status",required=True,choices=("completed","failed","cancelled"));item.add_argument("-w","--workspace");item.add_argument("--summary",default="")
     item=rs.add_parser("list");item.add_argument("-w","--workspace")
     return parser
@@ -77,18 +86,24 @@ def main(argv=None):
     args=_parser().parse_args(argv)
     try:
         if args.command=="init":_emit(init_workspace(Path(args.path),args.name));return 0
+        if args.command=="skills" and args.skills_command=="targets":_emit(detect_skill_targets());return 0
         workspace=resolve_workspace(getattr(args,"workspace",None))
         if args.command=="status":
             manifest=workspace/"manifests"/"sources.json"
             summary=json.loads(manifest.read_text(encoding="utf-8")).get("summary") if manifest.exists() else None
-            _emit({"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file()),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file()),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":len(list((workspace/"workflows").glob("*.yaml")))+len(list((workspace/"workflows").glob("*.yml"))),"source_manifest":summary});return 0
+            _emit({"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file()),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file()),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":len(list((workspace/"workflows").glob("*.yaml")))+len(list((workspace/"workflows").glob("*.yml"))),"source_manifest":summary,"source_registry":{"sources":len(load_registry(workspace)["sources"]),"versions":sum(len(s["versions"]) for s in load_registry(workspace)["sources"])},"source_reviews":list_reviews(workspace)["summary"]});return 0
         if args.command=="scan":
             if args.max_file_mb<1:raise ValueError("--max-file-mb must be positive")
             _emit(scan_sources(workspace,args.max_file_mb));return 0
-        if args.command=="ingest":_emit(ingest_source(workspace,args.source,args.force,args.max_rows));return 0
+        if args.command=="ingest":
+            if bool(args.source)==bool(args.pending):raise ValueError("Provide one source file or --pending")
+            result=ingest_pending(workspace,args.force,args.max_rows,args.historical,args.timeout) if args.pending else ingest_source(workspace,args.source,args.force,args.max_rows,args.historical,args.timeout)
+            _emit(result);return 0
+        if args.command=="review":
+            _emit(list_reviews(workspace) if args.review_command=="list" else resolve_review(workspace,args.note,args.source_id,args.disposition,args.actor));return 0
         if args.command=="note":
             _emit(create_note(workspace,args.title,args.note_type,args.source,args.description,args.tag));return 0
-        if args.command=="search":_emit(search_workspace(workspace,args.query,args.top));return 0
+        if args.command=="search":_emit(search_workspace(workspace,args.query,args.top,args.scope));return 0
         if args.command=="query":
             command=[args.query,"--vault",str(workspace),"--limit",str(args.limit),"--json"]
             if args.include_raw:command.append("--include-raw")
@@ -100,12 +115,8 @@ def main(argv=None):
             if args.strict_drift:command.append("--strict-drift")
             return run_kc("lint",command)
         if args.command=="correct":
-            command=[args.fact,"--vault-path",str(workspace),"--json"]
-            if args.stale:command.extend(["--stale",args.stale])
-            if args.target:command.extend(["--target",args.target])
-            if args.replacement:command.extend(["--replacement",args.replacement])
-            if args.apply:command.append("--apply")
-            return run_kc("correct",command)
+            code,payload=correct_workspace(workspace,args.fact,args.stale,args.target,args.replacement,args.apply)
+            _emit(payload);return code
         if args.command=="validate":
             result=validate_workspace(workspace,args.check_secrets);_emit(result);return 0 if result["ok"] else 1
         if args.command=="skills":
@@ -115,14 +126,32 @@ def main(argv=None):
                 _emit(_compare_skills(builtin_skills(),workspace/"skills"));return 0
             if args.skills_command=="update":
                 _emit(skill_update(workspace,builtin_skills(),args.name,args.apply));return 0
-            _emit(_export_skills(workspace/"skills",Path(args.destination).expanduser(),args.name));return 0
+            if args.auto and args.destination:raise ValueError("Use --auto or an explicit destination, not both.")
+            targets=detect_skill_targets() if args.auto else [{"path":args.destination}] if args.destination else []
+            if not targets:raise ValueError("No Skills target found. Set WBO_SKILLS_DIR or specify a destination.")
+            if args.auto and args.apply and len(targets)>1:raise ValueError("Select one target with WBO_SKILLS_DIR before applying.")
+            _emit({"targets":targets,"results":[export_skills(workspace,Path(t["path"]).expanduser(),args.name,args.sync,args.apply) for t in targets]});return 0
         if args.command=="workflows":
             items=list_workflows(workspace)
             if args.workflows_command=="list":_emit(items);return 0
             _emit({"ok":all(item["ok"] for item in items),"items":items});return 0 if all(item["ok"] for item in items) else 1
         if args.command=="run":
-            if args.run_command=="start":_emit(start_run(workspace,args.workflow,args.input_ref));return 0
-            if args.run_command=="step":_emit(record_step(workspace,args.run_id,args.step_id,args.status,args.summary,args.output_ref,args.approval_confirmed));return 0
+            if args.run_command=="start":
+                inputs={}
+                for value in args.input:
+                    key,sep,raw=value.partition("=")
+                    if not sep or not key or key in inputs:raise ValueError("Inputs must use unique KEY=VALUE syntax")
+                    inputs[key]=raw
+                if args.input_ref:
+                    from .util import safe_path
+                    definitions=load_workflow(safe_path(workspace/"workflows",args.workflow)).get("inputs",[])
+                    path_inputs=[x["id"] for x in definitions if x.get("type")=="path"]
+                    if len(args.input_ref)!=1 or len(path_inputs)!=1 or path_inputs[0] in inputs:raise ValueError("Use -i KEY=VALUE for declared inputs")
+                    inputs[path_inputs[0]]=args.input_ref[0]
+                _emit(start_run(workspace,args.workflow,inputs));return 0
+            if args.run_command=="step":_emit(record_step(workspace,args.run_id,args.step_id,args.status,args.summary,args.output_ref));return 0
+            if args.run_command=="approve":_emit(approve_step(workspace,args.run_id,args.step_id,args.actor));return 0
+            if args.run_command in {"show","resume"}:_emit(show_run(workspace,args.run_id));return 0
             if args.run_command=="finish":_emit(finish_run(workspace,args.run_id,args.status,args.summary));return 0
             _emit(list_runs(workspace));return 0
     except Exception as exc:

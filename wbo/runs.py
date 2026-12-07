@@ -1,89 +1,214 @@
 from __future__ import annotations
-import json,os,uuid
+
+import hashlib,json,math,os,re,shutil,sys,uuid
 from datetime import datetime,timezone
-from pathlib import Path
+from functools import wraps
+import yaml
+from .util import atomic_write_text,file_lock,safe_path,sha256_file
 from .workflow import load_workflow,validate_workflow
 
 def _now():return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 def _events_path(workspace):
-    path=workspace/".wbo"/"runs.jsonl";path.parent.mkdir(parents=True,exist_ok=True);return path
+    path=safe_path(workspace,".wbo/runs.jsonl");path.parent.mkdir(parents=True,exist_ok=True);return path
+def _locked(fn):
+    @wraps(fn)
+    def wrapped(workspace,*args,**kwargs):
+        with file_lock(_events_path(workspace)):
+            return fn(workspace,*args,**kwargs)
+    return wrapped
+def _hash_event(event):
+    return hashlib.sha256(json.dumps(event,sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
 def _read_events(workspace):
     path=_events_path(workspace)
     if not path.exists():return []
-    events=[]
+    events=[];previous="0"*64;chained=False
     for number,line in enumerate(path.read_text(encoding="utf-8").splitlines(),1):
-        if line.strip():
-            try:events.append(json.loads(line))
-            except json.JSONDecodeError as exc:raise ValueError(f"Corrupt run log at line {number}") from exc
+        if not line.strip():continue
+        try:event=json.loads(line)
+        except json.JSONDecodeError as exc:raise ValueError(f"Corrupt run log at line {number}") from exc
+        if "event_sha256" in event:
+            payload={k:v for k,v in event.items() if k!="event_sha256"}
+            if payload.get("prev_sha256")!=previous or _hash_event(payload)!=event["event_sha256"]:
+                raise ValueError(f"Run log hash chain invalid at line {number}")
+            previous=event["event_sha256"];chained=True
+        elif chained:raise ValueError(f"Unchained event after hash chain at line {number}")
+        else:previous=_hash_event(event)
+        events.append(event)
     return events
 def _append(workspace,event):
-    with _events_path(workspace).open("a",encoding="utf-8") as handle:
+    existing=_read_events(workspace)
+    event["prev_sha256"]=existing[-1].get("event_sha256",_hash_event(existing[-1])) if existing else "0"*64
+    event["event_sha256"]=_hash_event(event)
+    with _events_path(workspace).open("a",encoding="utf-8",newline="\n") as handle:
         handle.write(json.dumps(event,ensure_ascii=False)+"\n");handle.flush();os.fsync(handle.fileno())
+    return event
 def _run_events(workspace,run_id):
-    events=[event for event in _read_events(workspace) if event.get("run_id")==run_id]
+    if not re.fullmatch(r"[0-9a-f]{32}",run_id):raise ValueError("Invalid run ID")
+    events=[e for e in _read_events(workspace) if e.get("run_id")==run_id]
     if not events or events[0].get("event")!="run_started":raise ValueError(f"Unknown run: {run_id}")
     return events
-def _load_run_workflow(workspace,run_event):
-    root=(workspace/"workflows").resolve();path=(workspace/run_event["workflow_path"]).resolve()
-    if not path.is_relative_to(root):raise ValueError("Workflow path escapes workspace.")
-    data=load_workflow(path);errors=validate_workflow(data,workspace)
-    if errors:raise ValueError("Workflow is no longer valid: "+"; ".join(errors))
+def _load_snapshot(workspace,start):
+    if not start.get("snapshot_path"):raise ValueError("Legacy run has no immutable snapshot; cancel it and start a new run.")
+    path=safe_path(workspace,start["snapshot_path"])
+    if not path.is_file() or sha256_file(path)!=start["workflow_sha256"]:raise ValueError("Workflow snapshot hash mismatch")
+    data=load_workflow(path)
+    errors=validate_workflow(data,None)
+    if errors:raise ValueError("Invalid workflow snapshot: "+"; ".join(errors))
+    for name,relative in start.get("input_snapshots",{}).items():
+        source=safe_path(workspace,relative)
+        if not source.is_file() or sha256_file(source)!=start["input_sha256"][name]:
+            raise ValueError(f"Input snapshot changed: {name}")
+    for relative,expected in start.get("script_sha256",{}).items():
+        script=safe_path(workspace,relative)
+        if not script.is_file() or sha256_file(script)!=expected:raise ValueError(f"Workflow script changed: {relative}")
     return data
-def start_run(workspace,workflow_ref,input_refs=None):
-    root=(workspace/"workflows").resolve();candidate=(root/workflow_ref).resolve()
-    if not candidate.is_relative_to(root) or not candidate.is_file():raise ValueError("Workflow must be an existing file under workflows/.")
+def _latest(events):
+    return {e["step_id"]:e for e in events if e.get("event")=="step"}
+def _active(events):
+    if any(e.get("event")=="run_finished" for e in events):raise ValueError("Run is already finished.")
+def _output_path(workspace,declared,run_id):
+    relative=declared.replace("\\","/").replace("{{run_id}}",run_id).replace("{{run_id_short}}",run_id[:8]).replace("{{date}}",_now()[:10])
+    requested=safe_path(workspace,relative)
+    root=safe_path(workspace,"outputs")
+    if not requested.is_relative_to(root) or requested==root:raise ValueError("Output must be under outputs/")
+    run_root=root/"runs"/run_id
+    path=requested if requested.is_relative_to(run_root) else run_root/requested.relative_to(root)
+    return safe_path(workspace,path)
+def _typed_value(value,kind):
+    if kind=="text":return str(value)
+    if kind=="number":
+        n=float(value)
+        if not math.isfinite(n):raise ValueError("Non-finite numeric input")
+        return int(n) if n.is_integer() else n
+    if kind=="boolean":
+        if str(value).lower() not in {"true","false"}:raise ValueError("Boolean input must be true or false")
+        return str(value).lower()=="true"
+    if kind=="json":return json.loads(value) if isinstance(value,str) else value
+    raise ValueError(f"Unsupported input type: {kind}")
+
+@_locked
+def start_run(workspace,workflow_ref,inputs=None):
+    root=safe_path(workspace,"workflows")
+    candidate=safe_path(root,workflow_ref)
+    if not candidate.is_file():raise ValueError("Workflow must be an existing file under workflows/.")
     data=load_workflow(candidate);errors=validate_workflow(data,workspace)
     if errors:raise ValueError("Invalid workflow: "+"; ".join(errors))
-    event={"at":_now(),"event":"run_started","run_id":uuid.uuid4().hex,"workflow_id":data["id"],"workflow_version":str(data["version"]),"workflow_path":candidate.relative_to(workspace).as_posix(),"input_refs":input_refs or []}
-    _append(workspace,event);return event
-def record_step(workspace,run_id,step_id,status,summary="",output_ref="",approval_confirmed=False):
+    definitions={x["id"]:x for x in data.get("inputs",[])}
+    supplied=inputs or {}
+    if not isinstance(supplied,dict):raise ValueError("Use typed inputs as KEY=VALUE.")
+    if set(supplied)-set(definitions):raise ValueError("Unknown workflow input(s): "+", ".join(sorted(set(supplied)-set(definitions))))
+    rid=uuid.uuid4().hex;run_dir=safe_path(workspace,f".wbo/runs/{rid}")
+    run_dir.mkdir(parents=True,exist_ok=False)
+    resolved={};hashes={};snapshots={};source_paths={};scripts={};outputs={}
+    try:
+        for name,item in definitions.items():
+            if name not in supplied and "default" not in item:
+                if item.get("required",False):raise ValueError(f"Missing required workflow input: {name}")
+                continue
+            value=supplied.get(name,item.get("default"));kind=item.get("type","text")
+            if item.get("required",False) and (value is None or value==""):raise ValueError(f"Empty required workflow input: {name}")
+            if kind=="path":
+                source=safe_path(workspace,str(value))
+                if not source.is_file():raise ValueError(f"Path input must be an existing workspace file: {name}")
+                target=run_dir/"inputs"/name/source.name;target.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(source,target);hashes[name]=sha256_file(target)
+                if sha256_file(source)!=hashes[name]:raise ValueError(f"Input changed while snapshotting: {name}")
+                snapshots[name]=target.relative_to(workspace).as_posix()
+                source_paths[name]=source.relative_to(workspace).as_posix();resolved[name]=snapshots[name]
+            elif kind=="secret":
+                if not str(value).startswith("@env:"):raise ValueError("Secret inputs must use @env:VARIABLE_NAME")
+                env=str(value)[5:]
+                if not env or not os.environ.get(env):raise ValueError(f"Missing secret environment variable for {name}")
+                resolved[name]={"redacted":True,"environment_variable":env}
+            else:resolved[name]=_typed_value(value,kind)
+        for step in data["steps"]:
+            if step["type"]=="output":
+                path=_output_path(workspace,step["path"],rid).relative_to(workspace).as_posix()
+                if path in outputs.values():raise ValueError("Duplicate resolved output path")
+                outputs[step["id"]]=path
+            if step["type"]=="local_script":
+                path=safe_path(workspace,step["path"].replace("\\","/"));scripts[path.relative_to(workspace).as_posix()]=sha256_file(path)
+        snapshot=run_dir/"workflow.yaml";atomic_write_text(snapshot,yaml.safe_dump(data,allow_unicode=True,sort_keys=False))
+        event={"at":_now(),"event":"run_started","run_id":rid,"workflow_id":data["id"],"workflow_version":str(data["version"]),"workflow_path":candidate.relative_to(workspace).as_posix(),"snapshot_path":snapshot.relative_to(workspace).as_posix(),"workflow_sha256":sha256_file(snapshot),"inputs":resolved,"input_source_paths":source_paths,"input_snapshots":snapshots,"input_sha256":hashes,"script_sha256":scripts,"resolved_outputs":outputs}
+        return _append(workspace,event)
+    except Exception:
+        shutil.rmtree(run_dir,ignore_errors=True);raise
+
+@_locked
+def approve_step(workspace,run_id,step_id,actor):
+    events=_run_events(workspace,run_id);_active(events);data=_load_snapshot(workspace,events[0])
+    step=next((s for s in data["steps"] if s["id"]==step_id),None)
+    if not step or step["type"]!="user_approval" or _latest(events).get(step_id,{}).get("status")!="started":
+        raise ValueError("Approval step must be started before approval")
+    attempt=_latest(events)[step_id]["event_sha256"]
+    if any(e.get("event")=="approval_granted" and e.get("step_id")==step_id and e.get("step_start_sha256")==attempt for e in events):raise ValueError("Approval already recorded")
+    if not sys.stdin.isatty():raise ValueError("Approval requires an interactive terminal")
+    if not actor.strip() or len(actor)>100:raise ValueError("Human actor identifier required")
+    challenge=f"APPROVE {run_id[:8]} {step_id}"
+    print(f"Human approval requested: {step['prompt']}",file=sys.stderr)
+    if input(f"Type exactly '{challenge}' to approve: ").strip()!=challenge:raise ValueError("Approval not recorded")
+    return _append(workspace,{"at":_now(),"event":"approval_granted","run_id":run_id,"step_id":step_id,"actor":actor,"confirmation_method":"interactive-terminal","step_start_sha256":attempt})
+
+@_locked
+def record_step(workspace,run_id,step_id,status,summary="",output_ref=""):
     if status not in {"started","completed","failed","skipped"}:raise ValueError("Invalid step status.")
-    events=_run_events(workspace,run_id)
-    if any(event.get("event")=="run_finished" for event in events):raise ValueError("Run is already finished.")
-    data=_load_run_workflow(workspace,events[0]);steps=data["steps"]
-    step_index=next((i for i,step in enumerate(steps) if step.get("id")==step_id),None)
-    if step_index is None:raise ValueError(f"Unknown workflow step: {step_id}")
-    step=steps[step_index]
-    previous=[event for event in events if event.get("event")=="step" and event.get("step_id")==step_id]
-    last=previous[-1].get("status") if previous else None
+    events=_run_events(workspace,run_id);_active(events);data=_load_snapshot(workspace,events[0]);steps=data["steps"]
+    index=next((i for i,s in enumerate(steps) if s["id"]==step_id),None)
+    if index is None:raise ValueError(f"Unknown workflow step: {step_id}")
+    step=steps[index];latest=_latest(events);last=latest.get(step_id,{}).get("status")
     if last in {"completed","skipped"}:raise ValueError(f"Step already terminal: {step_id}")
     if status=="started":
-        if last=="started":raise ValueError(f"Step already started: {step_id}")
-        latest={}
-        for event in events:
-            if event.get("event")=="step":latest[event["step_id"]]=event["status"]
-        incomplete=[item["id"] for item in steps[:step_index] if latest.get(item["id"]) not in {"completed","skipped"}]
-        if incomplete:raise ValueError("Earlier workflow steps are not complete: "+", ".join(incomplete))
-    elif last!="started":
-        raise ValueError(f"Step must be marked started before it can become {status}: {step_id}")
-    if step.get("type")=="user_approval" and status in {"completed","skipped"} and not approval_confirmed:
-        raise ValueError("A user_approval step requires explicit human confirmation; pass --approval-confirmed only after the user confirms.")
+        if last=="started":raise ValueError("Step already started")
+        if any(latest.get(s["id"],{}).get("status") not in {"completed","skipped"} for s in steps[:index]):raise ValueError("Earlier workflow steps are not complete")
+    elif last!="started":raise ValueError("Step must be marked started first")
+    if status=="skipped" and (step.get("required",True) or step["type"]=="user_approval"):raise ValueError("Required or approval step cannot be skipped")
+    if status=="completed" and step["type"]=="user_approval" and not any(e.get("event")=="approval_granted" and e.get("step_id")==step_id and e.get("step_start_sha256")==latest[step_id]["event_sha256"] for e in events):raise ValueError("No recorded interactive human approval for this attempt")
     event={"at":_now(),"event":"step","run_id":run_id,"step_id":step_id,"status":status}
     if summary:event["summary"]=summary[:2000]
-    if output_ref:event["output_ref"]=output_ref
-    if approval_confirmed:event["approval_confirmed"]=True
-    _append(workspace,event);return event
+    if step["type"]=="output" and status=="completed":
+        expected=events[0]["resolved_outputs"][step_id]
+        if output_ref and safe_path(workspace,output_ref)!=safe_path(workspace,expected):raise ValueError("Output reference does not match resolved output")
+        output_ref=expected
+    if output_ref:
+        path=safe_path(workspace,output_ref);root=safe_path(workspace,"outputs")
+        if not path.is_relative_to(root) or not path.is_file():raise ValueError("Output reference must be an existing file under outputs/")
+        event["output_ref"]=path.relative_to(workspace).as_posix();event["output_sha256"]=sha256_file(path)
+    return _append(workspace,event)
+
+@_locked
 def finish_run(workspace,run_id,status,summary=""):
     if status not in {"completed","failed","cancelled"}:raise ValueError("Invalid run status.")
-    events=_run_events(workspace,run_id)
-    if any(event.get("event")=="run_finished" for event in events):raise ValueError("Run is already finished.")
+    events=_run_events(workspace,run_id);_active(events)
     if status=="completed":
-        data=_load_run_workflow(workspace,events[0]);latest={}
-        for event in events:
-            if event.get("event")=="step":latest[event["step_id"]]=event["status"]
-        incomplete=[step["id"] for step in data["steps"] if latest.get(step["id"]) not in {"completed","skipped"}]
+        data=_load_snapshot(workspace,events[0]);latest=_latest(events)
+        incomplete=[s["id"] for s in data["steps"] if latest.get(s["id"],{}).get("status") not in {"completed","skipped"}]
         if incomplete:raise ValueError("Cannot complete run; unfinished steps: "+", ".join(incomplete))
+        for step in data["steps"]:
+            e=latest[step["id"]]
+            if step["type"]=="output" and e["status"]=="completed" and not e.get("output_sha256"):raise ValueError("Output not recorded")
+            if e.get("output_sha256") and e["status"]=="completed":
+                path=safe_path(workspace,e["output_ref"])
+                if not path.is_file() or sha256_file(path)!=e["output_sha256"]:raise ValueError(f"Output missing or changed since completion: {e['output_ref']}")
     event={"at":_now(),"event":"run_finished","run_id":run_id,"status":status}
     if summary:event["summary"]=summary[:4000]
-    _append(workspace,event);return event
+    return _append(workspace,event)
+
+@_locked
+def show_run(workspace,run_id):
+    events=_run_events(workspace,run_id);start=events[0]
+    data=_load_snapshot(workspace,start);latest=_latest(events)
+    finish=next((e for e in events if e.get("event")=="run_finished"),None)
+    return {**start,"status":finish["status"] if finish else "running","next_step":None if finish else next((s["id"] for s in data["steps"] if latest.get(s["id"],{}).get("status") not in {"completed","skipped"}),None),"events":events}
+
+@_locked
 def list_runs(workspace):
     grouped={}
-    for event in _read_events(workspace):
-        run_id=event.get("run_id")
-        if not run_id:continue
-        item=grouped.setdefault(run_id,{"run_id":run_id,"events":[]});item["events"].append(event)
-        if event["event"]=="run_started":item.update({key:event.get(key) for key in ("workflow_id","workflow_version","workflow_path","at")})
-        if event["event"]=="run_finished":item["status"]=event["status"]
+    for e in _read_events(workspace):
+        rid=e.get("run_id")
+        if not rid:continue
+        item=grouped.setdefault(rid,{"run_id":rid,"events":[]});item["events"].append(e)
+        if e["event"]=="run_started":item.update({k:e.get(k) for k in ("workflow_id","workflow_version","workflow_path","at")})
+        if e["event"]=="run_finished":item["status"]=e["status"]
     for item in grouped.values():
-        item.setdefault("status","running");item["step_events"]=sum(event["event"]=="step" for event in item["events"])
+        item.setdefault("status","running");item["step_events"]=sum(e["event"]=="step" for e in item["events"])
     return sorted(grouped.values(),key=lambda item:item.get("at",""),reverse=True)

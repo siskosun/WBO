@@ -1,41 +1,86 @@
 from pathlib import Path
+import re
 import yaml
+from .util import safe_path
+
 ALLOWED={"skill","agent_task","user_approval","local_script","tool_call","output"}
+INPUT_TYPES={"text","path","number","boolean","json","secret"}
+IDENTIFIER=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,100}$")
+PLACEHOLDERS={"{{run_id}}","{{run_id_short}}","{{date}}"}
+
 def load_workflow(path:Path):
     data=yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data,dict):raise ValueError("Workflow must be a YAML mapping")
     return data
+
 def validate_workflow(data,workspace=None):
     errors=[]
-    for key in ("id","name","version","description","steps"):
-        if key not in data:errors.append(f"Missing required field: {key}")
+    for key in ("id","name","version","description"):
+        if not str(data.get(key,"")).strip():errors.append(f"Missing required field: {key}")
+    inputs=data.get("inputs",[])
+    if not isinstance(inputs,list):errors.append("inputs must be a list");inputs=[]
+    seen=set()
+    for i,item in enumerate(inputs,1):
+        if not isinstance(item,dict):errors.append(f"Input {i} must be a mapping");continue
+        ident=item.get("id")
+        if not isinstance(ident,str) or not IDENTIFIER.fullmatch(ident) or ident in seen:
+            errors.append(f"Invalid or duplicate input id: {ident}")
+        else:seen.add(ident)
+        if not isinstance(item.get("type","text"),str) or item.get("type","text") not in INPUT_TYPES:errors.append(f"Input {i} unsupported type")
+        if "required" in item and not isinstance(item["required"],bool):errors.append(f"Input {i} required must be boolean")
+        if item.get("type")=="secret" and "default" in item:errors.append(f"Input {i}: secret defaults are forbidden")
     steps=data.get("steps")
     if not isinstance(steps,list) or not steps:return errors+["steps must be a non-empty list"]
     seen=set()
     for i,step in enumerate(steps,1):
         if not isinstance(step,dict):errors.append(f"Step {i} must be a mapping");continue
         sid=step.get("id");kind=step.get("type")
-        if not isinstance(sid,str) or not sid.strip():errors.append(f"Step {i} missing id")
-        elif sid in seen:errors.append(f"Duplicate step id: {sid}")
+        if not isinstance(sid,str) or not IDENTIFIER.fullmatch(sid) or sid in seen:errors.append(f"Invalid or duplicate step id: {sid}")
         else:seen.add(sid)
         if not isinstance(kind,str) or kind not in ALLOWED:errors.append(f"Step {i} unsupported type: {kind}");continue
+        if "required" in step and not isinstance(step["required"],bool):errors.append(f"Step {i} required must be boolean")
         required={"skill":("name","task"),"agent_task":("instruction",),"user_approval":("prompt",),"local_script":("path",),"tool_call":("tool",),"output":("path",)}[kind]
         for field in required:
-            if not step.get(field):errors.append(f"Step {i} {kind} requires {field}")
-        if kind=="skill" and workspace is not None and step.get("name"):
-            skills_root=(workspace/"skills").resolve();skill_path=(skills_root/str(step["name"])/"SKILL.md").resolve()
-            if not skill_path.is_relative_to(skills_root) or not skill_path.is_file():errors.append(f"Step {i} references missing or out-of-workspace Skill: {step.get('name')}")
-        if kind in {"local_script","output"} and workspace is not None and step.get("path"):
-            if not isinstance(step["path"],str):errors.append(f"Step {i} path must be a string");continue
-            candidate=(workspace/step["path"]).resolve()
-            if not candidate.is_relative_to(workspace.resolve()):errors.append(f"Step {i} path escapes workspace")
-            elif kind=="local_script" and not candidate.is_file():errors.append(f"Step {i} script does not exist: {step['path']}")
+            if not isinstance(step.get(field),str) or not step[field].strip():errors.append(f"Step {i} {kind} requires {field}")
+        if kind=="skill" and isinstance(step.get("name"),str):
+            name=step["name"]
+            if not IDENTIFIER.fullmatch(name):errors.append(f"Step {i} references missing or out-of-workspace Skill: {name}")
+            elif workspace is not None:
+                try:
+                    if not safe_path(workspace,"skills/"+name+"/SKILL.md").is_file():raise ValueError("Skill missing")
+                except ValueError as exc:errors.append(f"Step {i} references missing or out-of-workspace Skill: {name}: {exc}")
+        if kind=="local_script":
+            path=step.get("path")
+            if i<2 or not isinstance(steps[i-2],dict) or steps[i-2].get("type")!="user_approval":
+                errors.append(f"Step {i} local_script must immediately follow a user_approval step")
+            if isinstance(path,str):
+                normalized=path.replace("\\","/")
+                parts=normalized.split("/")
+                if ".." in parts or "{{" in normalized or not (normalized.startswith("scripts/") or (len(parts)>=4 and parts[0]=="skills" and parts[2]=="scripts")):
+                    errors.append(f"Step {i} local_script must be under scripts/ or skills/*/scripts/")
+                elif workspace is not None:
+                    try:
+                        if not safe_path(workspace,normalized).is_file():raise ValueError("Script missing")
+                    except ValueError as exc:errors.append(f"Step {i} invalid local_script: {exc}")
+        if kind=="output" and isinstance(step.get("path"),str):
+            path=step["path"].replace("\\","/")
+            if any(p not in PLACEHOLDERS for p in re.findall(r"{{[^{}]+}}",path)):
+                errors.append(f"Step {i} output path has unsupported placeholder")
+            check=path.replace("{{run_id}}","run-id").replace("{{run_id_short}}","runid").replace("{{date}}","date")
+            if not check.startswith("outputs/") or ".." in check.split("/") or check.endswith("/") or "{{" in check:
+                errors.append(f"Step {i} output path must be under outputs/")
+            elif workspace is not None:
+                try:safe_path(workspace,check)
+                except ValueError as exc:errors.append(f"Step {i} invalid output: {exc}")
     return errors
+
 def list_workflows(workspace):
     result=[];root=workspace/"workflows"
+    if root.is_symlink():return [{"id":"INVALID","name":"Unsafe workflow directory","path":"workflows","ok":False,"errors":["Workflow directory must not be a symbolic link"]}]
     for path in sorted(list(root.rglob("*.yaml"))+list(root.rglob("*.yml"))):
         try:
+            safe_path(workspace,path)
             data=load_workflow(path);errors=validate_workflow(data,workspace)
             result.append({"id":str(data.get("id","")),"name":str(data.get("name",path.stem)),"path":path.relative_to(workspace).as_posix(),"ok":not errors,"errors":errors})
-        except Exception as exc:result.append({"id":"INVALID","name":str(exc),"path":path.relative_to(workspace).as_posix(),"ok":False})
+        except Exception as exc:result.append({"id":"INVALID","name":str(exc),"path":path.relative_to(workspace).as_posix(),"ok":False,"errors":[f"Workflow parse error: {exc}"]})
     return result

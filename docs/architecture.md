@@ -9,9 +9,10 @@ WBO is a local workspace, Python CLI, and set of Agent Skills. The AI client sup
 - workflows/: ordered steps, inputs, approvals, and outputs.
 - templates/: reusable output structures.
 - .wbo/: local runtime configuration, Skill backups, and append-only workflow run events.
-- manifests/: local source inventory and ingestion receipts.
+- manifests/: local source inventory, versioned-source registry and ingestion receipts.
+- AGENTS.md: persistent workspace contract generated from the canonical template; existing custom instructions are preserved.
 
-The WBO CLI provides deterministic hashing, source staging and extraction, knowledge-note scaffolding with provenance, local search, validation, Skill diff/update with backup, and Workflow run logging. Knowledge Compiler provides Office/PDF extraction, OKF wiki search, lint, and correction preview/apply.
+The WBO CLI provides deterministic hashing, source staging and extraction, knowledge-note scaffolding with provenance, local search, version-review queue, validation, Skill discovery/export and diff/update with backup, and Workflow snapshots and hash-chained run logging. Knowledge Compiler provides Office/PDF extraction, OKF wiki search, lint, and correction preview/apply.
 
 The AI client performs semantic compilation and interprets Workflow steps. WBO does not automatically generate factual conclusions or execute arbitrary YAML commands.
 

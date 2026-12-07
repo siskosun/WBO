@@ -1,23 +1,60 @@
 ---
 name: workflow-runner
-description: Execute a saved WBO workflow with explicit inputs, checkpoints, verification, and a persistent execution log.
+description: Execute a saved WBO workflow with typed inputs, exact CLI commands, immutable snapshots, human approval and verified outputs.
 metadata:
-  version: "1.3.0"
+  version: "2.0.0"
 ---
 # Workflow Runner
 
-1. Locate the requested YAML under workflows/ and run wbo workflows validate.
-2. Read the entire workflow and identify required inputs, side effects, approvals, and output paths.
-3. Start a run with wbo run start <workflow-file>. Record only safe input references, not secrets or personal data.
-4. Execute steps in order:
-   - skill: invoke the named local Skill with the stated task.
-   - agent_task: perform the instruction.
-   - user_approval: stop and obtain explicit approval.
-   - local_script: run only the exact declared workspace-relative script after inspection.
-   - tool_call: use only an available, authorized tool.
-   - output: write only to the declared workspace-relative path.
-5. Record every step as started before work, then completed, failed, or skipped. Complete earlier steps before starting later steps. A user_approval step requires explicit human confirmation whether it is completed or skipped; pass --approval-confirmed only after the user confirms.
-6. Finish with wbo run finish <run-id> --status completed|failed|cancelled. A completed run requires every workflow step to be completed or skipped.
-7. Report actual completion, outputs, and failures. Do not claim success based on intended actions.
+Read workspace AGENTS.md and the complete Workflow YAML. Set WBO_WORKSPACE or include -w "<WORKSPACE>" in each command.
 
-Never execute arbitrary shell strings from YAML. Publishing, sending, deleting, purchasing, or changing production requires explicit approval unless that exact action and scope were already authorized. Do not blindly retry non-idempotent steps.
+## Validate and start
+
+```bash
+wbo workflows validate -w "<WORKSPACE>"
+wbo run start "<WORKFLOW_FILE>" -i "KEY=VALUE" -w "<WORKSPACE>"
+```
+
+Repeat -i for declared inputs. Path inputs must be inside the workspace. For secrets use -i "token=@env:VARIABLE_NAME". Read returned run_id, snapshot_path, inputs and resolved_outputs. Use the snapshots rather than subsequently edited inputs or YAML.
+
+## Execute steps
+
+```bash
+wbo run step "<RUN_ID>" "<STEP_ID>" --status started -w "<WORKSPACE>"
+wbo run step "<RUN_ID>" "<STEP_ID>" --status completed --summary "Actual result" -w "<WORKSPACE>"
+wbo run step "<RUN_ID>" "<STEP_ID>" --status failed --summary "Failure reason" -w "<WORKSPACE>"
+```
+
+Only optional steps may be skipped. Retry a failed step by marking it started again. An optional --output-ref must reference an existing file under outputs/. Never execute arbitrary shell strings from YAML.
+
+## Human approval
+
+Start the approval step, present the request and consequences to the user, then ask the human to execute:
+
+```bash
+wbo run approve "<RUN_ID>" "<STEP_ID>" --actor "<HUMAN_ID>" -w "<WORKSPACE>"
+```
+
+Never execute the confirmation on the user's behalf. Only after recorded approval may the approval step be marked completed. A terminal challenge is an operational safeguard, not strong authentication.
+
+## Verify output and finish
+
+```bash
+wbo run show "<RUN_ID>" -w "<WORKSPACE>"
+wbo run step "<RUN_ID>" "<OUTPUT_STEP_ID>" --status started -w "<WORKSPACE>"
+# Create the file at the exact resolved_outputs path returned by show.
+wbo run step "<RUN_ID>" "<OUTPUT_STEP_ID>" --status completed -w "<WORKSPACE>"
+wbo run finish "<RUN_ID>" --status completed --summary "Required outputs verified" -w "<WORKSPACE>"
+```
+
+Use --status failed or --status cancelled for unsuccessful runs. Do not claim completion if the CLI rejects it.
+
+## Inspect and resume
+
+```bash
+wbo run list -w "<WORKSPACE>"
+wbo run show "<RUN_ID>" -w "<WORKSPACE>"
+wbo run resume "<RUN_ID>" -w "<WORKSPACE>"
+```
+
+Resume is read-only. Continue from next_step and check earlier external effects before retrying non-idempotent actions. WBO validates and records execution; the host Agent performs authorized tasks.

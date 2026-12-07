@@ -2,15 +2,15 @@
 name: material-ingest
 description: Ingest historical or new documents into a WBO workspace, preserve provenance, and compile source-linked knowledge.
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 # Material Ingest
 
 1. Resolve the workspace. Read purpose.md and index.md.
 2. Use only source paths explicitly supplied by the user or approved connectors.
 3. Run wbo scan to record new, modified, removed, and duplicate source candidates.
-4. Run wbo ingest <source-path>. WBO preserves an external original under materials/ and extracts PDF/Office files into raw/. Plain-text sources are copied verbatim into raw/. Install with the extract extra for PDF and Office support.
-5. Record the returned material_path and source_sha256. Inspect extracted tables and embedded assets when they materially affect interpretation.
+4. Run wbo ingest <source-path> or wbo ingest --pending. WBO preserves versioned originals under materials/ and separate versioned extractions under raw/. Plain-text sources are copied verbatim into raw/. Install with the extract extra for PDF and Office support.
+5. Record the returned material_path, source_id and source_sha256. For a historical version, use --historical. Run wbo review list after ingestion; never silently rebind existing claims to the new source. Only the human may resolve a pending review. Inspect extracted tables and embedded assets when they materially affect interpretation.
 6. Search the existing wiki before creating new notes. Use wbo search for workspace assets and wbo query for the Knowledge Compiler wiki.
 7. Create a draft source note with wbo note new "<title>" --type source-summary --source "<material_path>". Then fill the note with a concise synthesis, source-supported facts, relevant tables, limitations, and unresolved questions.
 8. Update relevant entity, concept, pattern, method, decision, or synthesis notes only when the source materially changes them. Link notes and update indexes.

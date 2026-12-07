@@ -2,7 +2,7 @@
 name: workspace-manager
 description: Initialize, inspect, and organize a local Wanba Business OS workspace; export or update reusable Skills safely.
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 # Workspace Manager
 
@@ -10,9 +10,9 @@ Use the WBO CLI; do not create a server or copy private business data into the p
 
 ## Setup
 1. Install WBO from a clone with its Knowledge Compiler submodule initialized.
-2. Run wbo init <local-path>. Initialization is additive and never overwrites existing files.
+2. Run wbo init <local-path> outside the public checkout. Initialization creates AGENTS.md and is additive; existing user files are preserved. Set WBO_WORKSPACE to the workspace absolute path or pass -w. Read the generated AGENTS.md.
 3. Run wbo status and wbo validate to inspect the workspace.
-4. Use wbo skills export <agent-skill-directory> to copy Skills into the chosen AI client's discovery directory. The command refuses to overwrite existing Skill folders.
+4. Use wbo skills targets and wbo skills export --auto --sync to preview client Skill synchronization. Select one destination via WBO_SKILLS_DIR if multiple clients are found, then use wbo skills export --auto --sync --apply after review. Explicit destination paths are also supported. Reload the client if required.
 
 ## Organization
 - Put unprocessed source files in inbox/ or materials/.
