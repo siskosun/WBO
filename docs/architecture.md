@@ -1,0 +1,2 @@
+# Architecture
+WBO is a local workspace, Python CLI, and Agent Skills. The AI client supplies model access and orchestration. Skills contain methods and judgment; Workflows contain ordered steps and approval gates; Python supplies deterministic inventory, hashing, search, and validation; Knowledge Compiler supplies document extraction and OKF wiki utilities; Git versions curated assets. No server, DB service, web UI, RBAC platform, or agent runtime is included.
