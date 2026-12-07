@@ -1,0 +1,2 @@
+# Knowledge Compiler
+GoogleCloudPlatform/knowledge-compiler is referenced as a Git submodule at vendor/knowledge-compiler. Initialize it with git submodule update --init --recursive. WBO intends to delegate extraction, search, lint, and correction to upstream scripts. Consult upstream help for exact flags. Preserve upstream Apache-2.0 license and notices. Pin reviewed commits and retest before updating.
