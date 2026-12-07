@@ -1,0 +1,14 @@
+id: example
+name: Example
+version: 1.0.0
+description: Example workflow requiring human review.
+steps:
+  - id: draft
+    type: agent_task
+    instruction: Draft the requested output.
+  - id: approve
+    type: user_approval
+    prompt: Review before saving or sharing.
+  - id: save
+    type: output
+    path: outputs/result.md
