@@ -1,5 +1,5 @@
 from __future__ import annotations
-import argparse,json,shutil,sys
+import argparse,json,sys
 from pathlib import Path
 from . import __version__
 from .assets import skill_update,detect_skill_targets,export_skills
@@ -57,17 +57,6 @@ def _parser():
     return parser
 
 def _emit(value):print(json.dumps(value,ensure_ascii=False,indent=2))
-def _export_skills(source,destination,name=None):
-    destination.mkdir(parents=True,exist_ok=True);folders=[source/name] if name else sorted(source.iterdir());copied=[]
-    for folder in folders:
-        if not folder.is_dir() or not (folder/"SKILL.md").is_file():
-            if name:raise FileNotFoundError(f"Skill not found: {name}")
-            continue
-        target=destination/folder.name
-        if target.exists():raise FileExistsError(f"Refusing to overwrite existing Skill: {target}")
-        shutil.copytree(folder,target);copied.append(folder.name)
-    return {"destination":str(destination.resolve()),"copied":copied}
-
 def _compare_skills(builtin,installed):
     result=[]
     builtin_names={p.name for p in builtin.iterdir() if p.is_dir() and (p/"SKILL.md").is_file()}
@@ -99,6 +88,7 @@ def main(argv=None):
             _emit(scan_sources(workspace,args.max_file_mb,args.deep));return 0
         if args.command=="ingest":
             if bool(args.source)==bool(args.pending):raise ValueError("Provide one source file or --pending")
+            if args.pending and args.version_of:raise ValueError("--version-of applies to one explicit source file, not --pending")
             result=ingest_pending(workspace,args.force,args.max_rows,args.historical,args.timeout) if args.pending else ingest_source(workspace,args.source,args.force,args.max_rows,args.historical,args.timeout,args.version_of)
             _emit(result);return 0
         if args.command=="review":
