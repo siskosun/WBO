@@ -48,7 +48,7 @@ def test_run_lifecycle_and_persistent_events(tmp_path,monkeypatch,capsys):
     monkeypatch.setattr(sys.stdin,"isatty",lambda:False)
     with pytest.raises(ValueError,match="interactive"):approve_step(workspace,rid,"approve","agent")
     monkeypatch.setattr(sys.stdin,"isatty",lambda:True)
-    monkeypatch.setattr(builtins,"input",lambda _:f"APPROVE {rid[:8]} approve")
+    monkeypatch.setattr(builtins,"input",lambda:f"APPROVE {rid[:8]} approve")
     approve_step(workspace,rid,"approve","human")
     assert "Type exactly" not in capsys.readouterr().out
     record_step(workspace,rid,"approve","failed")

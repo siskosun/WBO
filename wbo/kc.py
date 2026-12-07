@@ -136,7 +136,7 @@ def lint_workspace(workspace,strict=False,strict_drift=False,timeout=300):
                 target=staged_wiki/item.relative_to(source)
                 target.parent.mkdir(parents=True,exist_ok=True)
                 shutil.copy2(item,target)
-        for name in ("index.md","log.md"):
+        for name in ("index.md","log.md","purpose.md","AGENTS.md"):
             item=safe_path(workspace,name)
             if item.is_file():shutil.copy2(item,staged/name)
         command=[sys.executable,str(script_path("lint")),str(staged),"--json"]

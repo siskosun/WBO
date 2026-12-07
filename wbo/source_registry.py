@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+from pathlib import Path
 
 from .util import safe_path, sha256_file, write_json
 
