@@ -42,7 +42,7 @@ def test_revised_review_retains_prior_reference(tmp_path,monkeypatch):
     original.write_text("v2",encoding="utf-8")
     second=ingest_source(workspace,original)
     monkeypatch.setattr(sys.stdin,"isatty",lambda:True)
-    monkeypatch.setattr(builtins,"input",lambda _:f"REVIEW {first['source_id'][-8:]} revised")
+    monkeypatch.setattr(builtins,"input",lambda:f"REVIEW {first['source_id'][-8:]} revised")
     resolve_review(workspace,note["path"],first["source_id"],"revised","human")
     data,_=read_note(workspace/note["path"])
     assert data["sources"][0]["version"]==second["source_sha256"]
