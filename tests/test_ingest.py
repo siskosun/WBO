@@ -22,6 +22,14 @@ def test_same_filename_different_sources_do_not_overwrite(tmp_path):
     assert (workspace/one["material_path"]).read_text(encoding="utf-8")=="first"
     assert (workspace/two["material_path"]).read_text(encoding="utf-8")=="second"
 
+def test_workspace_relative_path_precedes_current_directory(tmp_path,monkeypatch):
+    workspace=tmp_path/"workspace";init_workspace(workspace)
+    source=workspace/"materials"/"source.md";source.write_text("workspace source",encoding="utf-8")
+    outside=tmp_path/"elsewhere";outside.mkdir()
+    monkeypatch.chdir(outside)
+    result=ingest_source(workspace,"materials/source.md")
+    assert (workspace/result["material_path"]).read_text(encoding="utf-8")=="workspace source"
+
 def test_reject_unsupported_file(tmp_path):
     workspace=tmp_path/"workspace";init_workspace(workspace)
     source=tmp_path/"notes.exe";source.write_text("no",encoding="utf-8")

@@ -46,3 +46,25 @@ def test_csv_extraction_isolated_and_versioned(tmp_path):
     assert first["raw_paths"]!=second["raw_paths"]
     assert "10" in (workspace/first["raw_paths"][0]).read_text(encoding="utf-8")
     assert "20" in (workspace/second["raw_paths"][0]).read_text(encoding="utf-8")
+
+def test_explicit_version_of_links_renamed_source_and_triggers_review(tmp_path):
+    from wbo.notes import create_note
+    from wbo.review import list_reviews
+    workspace=tmp_path/"workspace";init_workspace(workspace)
+    original=workspace/"inbox"/"plan-v1.md";original.write_text("Plan v1",encoding="utf-8")
+    first=ingest_source(workspace,original)
+    note=create_note(workspace,"Plan summary","source-summary",first["material_path"])
+    renamed=workspace/"inbox"/"plan-v2-renamed.md";renamed.write_text("Plan v2",encoding="utf-8")
+    second=ingest_source(workspace,renamed,version_of=first["source_id"])
+    assert second["source_id"]==first["source_id"]
+    assert second["source_sha256"]!=first["source_sha256"]
+    assert list_reviews(workspace)["summary"]["pending_review"]==1
+    assert list_reviews(workspace)["pending_review"][0]["note"]==note["path"]
+
+def test_same_filename_warns_without_auto_merging(tmp_path):
+    workspace=tmp_path/"workspace";init_workspace(workspace)
+    a=tmp_path/"a"/"plan.md";a.parent.mkdir();a.write_text("Plan A",encoding="utf-8")
+    b=tmp_path/"b"/"plan.md";b.parent.mkdir();b.write_text("Plan B",encoding="utf-8")
+    first=ingest_source(workspace,a);second=ingest_source(workspace,b)
+    assert first["source_id"]!=second["source_id"]
+    assert any("same_filename" in x["match_reasons"] for x in second["possible_matches"])
