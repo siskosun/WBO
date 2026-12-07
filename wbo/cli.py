@@ -9,7 +9,7 @@ from .review import list_reviews,resolve_review
 from .notes import create_note
 from .kc import run as run_kc,script_path,correct_workspace,lint_workspace
 from .manifest import scan_sources
-from .runs import approve_step,finish_run,list_runs,record_step,start_run,show_run
+from .runs import approve_step,finish_run,list_runs,record_step,start_run,show_run,anchor_runs
 from .search import search_workspace
 from .validate import validate_workspace
 from .workflow import list_workflows,load_workflow
@@ -54,6 +54,7 @@ def _parser():
         item=rs.add_parser(command);item.add_argument("run_id");item.add_argument("-w","--workspace")
     item=rs.add_parser("finish");item.add_argument("run_id");item.add_argument("--status",required=True,choices=("completed","failed","cancelled"));item.add_argument("-w","--workspace");item.add_argument("--summary",default="")
     item=rs.add_parser("list");item.add_argument("-w","--workspace")
+    item=rs.add_parser("anchor");item.add_argument("-w","--workspace")
     return parser
 
 def _emit(value):print(json.dumps(value,ensure_ascii=False,indent=2))
@@ -142,6 +143,7 @@ def main(argv=None):
             if args.run_command=="approve":_emit(approve_step(workspace,args.run_id,args.step_id,args.actor));return 0
             if args.run_command in {"show","resume"}:_emit(show_run(workspace,args.run_id));return 0
             if args.run_command=="finish":_emit(finish_run(workspace,args.run_id,args.status,args.summary));return 0
+            if args.run_command=="anchor":_emit(anchor_runs(workspace));return 0
             _emit(list_runs(workspace));return 0
     except Exception as exc:
         print(f"wbo: {exc}",file=sys.stderr);return 2

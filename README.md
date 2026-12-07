@@ -40,7 +40,10 @@ wbo run approve <run_id> <step_id> --actor HUMAN_ID [-w WORKSPACE]
 wbo run finish <run_id> --status completed|failed|cancelled [--summary TEXT] [-w WORKSPACE]
 wbo run resume <run_id> [-w WORKSPACE]
 wbo run list [-w WORKSPACE]
+wbo run anchor [-w WORKSPACE]
 ```
+
+Use `wbo run anchor` to print the current event count and chain-tip hash. Periodically save that output in a Git-tracked audit file in the private workspace and commit it. The run hash chain is unkeyed: it detects accidental edits, while a separately committed checkpoint makes a later full-chain rewrite detectable against Git history.
 
 Required inputs must be supplied. Use the immutable workflow and path-input snapshots and resolved output paths. Approval cannot be recorded with a boolean flag; the human must confirm interactively for the current attempt. This is not human authentication: a pseudo-terminal can satisfy the prompt. Configure client-level deny rules for wbo run approve and wbo review resolve; see docs/agent-permissions.md. Required output files must exist and retain their recorded SHA-256. The CLI records execution; it does not execute arbitrary YAML commands.
 

@@ -213,3 +213,10 @@ def list_runs(workspace):
     for item in grouped.values():
         item.setdefault("status","running");item["step_events"]=sum(e["event"]=="step" for e in item["events"])
     return sorted(grouped.values(),key=lambda item:item.get("at",""),reverse=True)
+
+@_locked
+def anchor_runs(workspace):
+    """Return the current run-log chain tip for an external Git checkpoint."""
+    events=_read_events(workspace)
+    tip=events[-1].get("event_sha256",_hash_event(events[-1])) if events else "0"*64
+    return {"event_count":len(events),"tip_sha256":tip,"anchored_at":_now()}

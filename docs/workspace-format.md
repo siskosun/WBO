@@ -24,7 +24,7 @@ Workflow YAML lives under workflows/ and requires id, name, version, description
 - tool_call: named tool available to the Agent.
 - output: workspace-relative output path.
 
-WBO validates workflow definitions and records hash-chained execution events. Inputs can be text, number, boolean, JSON, path or secret; required values must be supplied. At run start WBO freezes the definition and path inputs, records script hashes and resolves per-run output locations under outputs/runs/. The AI Agent interprets the workflow; WBO does not execute arbitrary YAML commands.
+WBO validates workflow definitions and records hash-chained execution events. Inputs can be text, number, boolean, JSON, path or secret; required values must be supplied. At run start WBO freezes the definition and path inputs, records script hashes and resolves per-run output locations under outputs/runs/. The AI Agent interprets the workflow; WBO does not execute arbitrary YAML commands. Use `wbo run anchor` to export the current chain tip; periodically commit that checkpoint to a Git-tracked private audit file. The hash chain itself is unkeyed and is not tamper-proof without an external checkpoint.
 
 ## Integrity checks
 

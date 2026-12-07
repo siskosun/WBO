@@ -97,3 +97,13 @@ def test_cli_exact_commands(tmp_path,monkeypatch,capsys):
     assert main(["run","resume",rid])==0
     assert json.loads(capsys.readouterr().out)["next_step"]=="approve"
     assert main(["run","finish",rid,"--status","cancelled"])==0
+
+def test_run_anchor_reports_chain_tip(tmp_path):
+    from wbo.runs import anchor_runs
+    workspace=tmp_path/"workspace";init_workspace(workspace)
+    empty=anchor_runs(workspace)
+    assert empty["event_count"]==0
+    assert empty["tip_sha256"]=="0"*64
+    _workflow(workspace)
+    run=start_run(workspace,"sample.yaml",{"goal":"draft","request":"inbox/request.md"}) if (workspace/"inbox/request.md").exists() else None
+    assert run is None
