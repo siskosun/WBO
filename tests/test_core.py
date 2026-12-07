@@ -27,6 +27,17 @@ def test_scan_tracks_new_modified_removed_and_duplicate(tmp_path):
     second.unlink()
     assert scan_sources(root)["summary"]["removed"]==1
 
+def test_oversized_file_is_not_misreported_as_removed(tmp_path):
+    root=tmp_path/"workspace";init_workspace(root)
+    source=root/"materials"/"large.bin";source.write_bytes(b"x"*(1024*1024+1))
+    assert scan_sources(root,2)["summary"]["new"]==1
+    skipped=scan_sources(root,1)
+    assert skipped["summary"]["skipped"]==1
+    assert skipped["summary"]["removed"]==0
+    restored=scan_sources(root,2)
+    assert restored["summary"]["unchanged"]==1
+    assert restored["summary"]["removed"]==0
+
 def test_search_chinese_and_workflow_yaml(tmp_path):
     root=tmp_path/"workspace";init_workspace(root)
     (root/"wiki"/"retention.md").write_text("# 玩吧用户留存分析\n回访与活跃",encoding="utf-8")

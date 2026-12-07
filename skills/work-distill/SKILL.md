@@ -2,7 +2,7 @@
 name: work-distill
 description: Extract reusable knowledge, Skills, Workflows, and templates from completed work or a conversation.
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 # Work Distill
 
@@ -18,9 +18,10 @@ Procedure:
 1. Summarize the work outcome and identify durable learning.
 2. Search for existing assets and avoid duplicate Skills or Workflows.
 3. Decide whether the learning is a fact, method, Skill, Workflow, or template.
-4. Draft source-linked changes. A Skill must define when it applies, inputs, procedure, outputs, failure cases, and verification.
-5. A Workflow must define purpose, version, inputs, ordered steps, approvals, outputs, and recovery conditions.
-6. Run wbo validate and wbo lint; show diffs.
-7. Obtain confirmation before replacing authoritative assets or committing.
+4. For a new knowledge note, use wbo note new with the matching type to create frontmatter, provenance, and an index entry. Then write the evidence-backed content.
+5. Draft source-linked changes. A Skill must define when it applies, inputs, procedure, outputs, failure cases, and verification.
+6. A Workflow must define purpose, version, inputs, ordered steps, approvals, outputs, and recovery conditions.
+7. Run wbo validate and wbo lint; show diffs.
+8. Obtain confirmation before replacing authoritative assets or committing.
 
 A single successful case is not enough to promote a method as a generally effective rule. Mark unvalidated practices as draft or experimental.

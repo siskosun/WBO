@@ -28,6 +28,7 @@ def test_run_lifecycle_and_persistent_events(tmp_path):
     record_step(workspace,rid,"draft","completed","Draft ready","outputs/draft.md")
     record_step(workspace,rid,"approve","started")
     with pytest.raises(ValueError):record_step(workspace,rid,"approve","completed")
+    with pytest.raises(ValueError):record_step(workspace,rid,"approve","skipped")
     record_step(workspace,rid,"approve","completed","User approved","",approval_confirmed=True)
     finished=finish_run(workspace,rid,"completed","Workflow finished")
     assert finished["status"]=="completed"
@@ -36,15 +37,17 @@ def test_run_lifecycle_and_persistent_events(tmp_path):
 
 def test_workflow_path_escape_rejected(tmp_path):
     workspace=tmp_path/"workspace";init_workspace(workspace)
+    outside=workspace.parent/"outside";outside.mkdir();(outside/"SKILL.md").write_text("---\nname: outside\ndescription: test\n---")
     path=workspace/"workflows"/"bad.yaml"
     path.write_text("""id: bad
 name: Bad
 version: 1
 description: Bad
 steps:
-  - id: output
-    type: output
-    path: ../outside.md
+  - id: invoke
+    type: skill
+    name: ../../outside
+    task: Try to escape the workspace
 """,encoding="utf-8")
     from wbo.workflow import load_workflow,validate_workflow
-    assert any("escapes workspace" in x for x in validate_workflow(load_workflow(path),workspace))
+    assert any("out-of-workspace" in x for x in validate_workflow(load_workflow(path),workspace))

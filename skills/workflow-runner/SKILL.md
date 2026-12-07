@@ -2,7 +2,7 @@
 name: workflow-runner
 description: Execute a saved WBO workflow with explicit inputs, checkpoints, verification, and a persistent execution log.
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 # Workflow Runner
 
@@ -16,7 +16,7 @@ metadata:
    - local_script: run only the exact declared workspace-relative script after inspection.
    - tool_call: use only an available, authorized tool.
    - output: write only to the declared workspace-relative path.
-5. Record every step as started before work, then completed, failed, or skipped. Complete earlier steps before starting later steps. For a user_approval step, pass --approval-confirmed only after the user explicitly approves. Include a concise redacted summary and output reference when useful.
+5. Record every step as started before work, then completed, failed, or skipped. Complete earlier steps before starting later steps. A user_approval step requires explicit human confirmation whether it is completed or skipped; pass --approval-confirmed only after the user confirms.
 6. Finish with wbo run finish <run-id> --status completed|failed|cancelled. A completed run requires every workflow step to be completed or skipped.
 7. Report actual completion, outputs, and failures. Do not claim success based on intended actions.
 

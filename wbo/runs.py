@@ -56,8 +56,8 @@ def record_step(workspace,run_id,step_id,status,summary="",output_ref="",approva
         if incomplete:raise ValueError("Earlier workflow steps are not complete: "+", ".join(incomplete))
     elif last!="started":
         raise ValueError(f"Step must be marked started before it can become {status}: {step_id}")
-    if step.get("type")=="user_approval" and status=="completed" and not approval_confirmed:
-        raise ValueError("A user_approval step can be completed only after explicit human approval; pass --approval-confirmed.")
+    if step.get("type")=="user_approval" and status in {"completed","skipped"} and not approval_confirmed:
+        raise ValueError("A user_approval step requires explicit human confirmation; pass --approval-confirmed only after the user confirms.")
     event={"at":_now(),"event":"step","run_id":run_id,"step_id":step_id,"status":status}
     if summary:event["summary"]=summary[:2000]
     if output_ref:event["output_ref"]=output_ref

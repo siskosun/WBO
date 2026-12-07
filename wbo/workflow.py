@@ -18,14 +18,15 @@ def validate_workflow(data,workspace=None):
         if not isinstance(sid,str) or not sid.strip():errors.append(f"Step {i} missing id")
         elif sid in seen:errors.append(f"Duplicate step id: {sid}")
         else:seen.add(sid)
-        if kind not in ALLOWED:errors.append(f"Step {i} unsupported type: {kind}");continue
+        if not isinstance(kind,str) or kind not in ALLOWED:errors.append(f"Step {i} unsupported type: {kind}");continue
         required={"skill":("name","task"),"agent_task":("instruction",),"user_approval":("prompt",),"local_script":("path",),"tool_call":("tool",),"output":("path",)}[kind]
         for field in required:
             if not step.get(field):errors.append(f"Step {i} {kind} requires {field}")
-        if kind=="skill" and workspace is not None:
-            skill_path=workspace/"skills"/str(step.get("name",""))/"SKILL.md"
-            if not skill_path.is_file():errors.append(f"Step {i} references missing Skill: {step.get('name')}")
+        if kind=="skill" and workspace is not None and step.get("name"):
+            skills_root=(workspace/"skills").resolve();skill_path=(skills_root/str(step["name"])/"SKILL.md").resolve()
+            if not skill_path.is_relative_to(skills_root) or not skill_path.is_file():errors.append(f"Step {i} references missing or out-of-workspace Skill: {step.get('name')}")
         if kind in {"local_script","output"} and workspace is not None and step.get("path"):
+            if not isinstance(step["path"],str):errors.append(f"Step {i} path must be a string");continue
             candidate=(workspace/step["path"]).resolve()
             if not candidate.is_relative_to(workspace.resolve()):errors.append(f"Step {i} path escapes workspace")
             elif kind=="local_script" and not candidate.is_file():errors.append(f"Step {i} script does not exist: {step['path']}")

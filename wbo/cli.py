@@ -2,7 +2,9 @@ from __future__ import annotations
 import argparse,json,shutil,sys
 from pathlib import Path
 from . import __version__
+from .assets import skill_update
 from .ingest import ingest_source
+from .notes import create_note
 from .kc import run as run_kc,script_path
 from .manifest import scan_sources
 from .runs import finish_run,list_runs,record_step,start_run
@@ -26,9 +28,12 @@ def _parser():
     item=commands.add_parser("query");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--limit",type=int,default=10);item.add_argument("--include-raw",action="store_true")
     item=commands.add_parser("lint");item.add_argument("-w","--workspace");item.add_argument("--strict",action="store_true");item.add_argument("--strict-drift",action="store_true")
     item=commands.add_parser("correct");item.add_argument("fact");item.add_argument("-w","--workspace");item.add_argument("--stale");item.add_argument("--target");item.add_argument("--replacement");item.add_argument("--apply",action="store_true")
+    note=commands.add_parser("note");ns=note.add_subparsers(dest="note_command",required=True)
+    item=ns.add_parser("new");item.add_argument("title");item.add_argument("-w","--workspace");item.add_argument("--type",dest="note_type",choices=("source-summary","entity","concept","pattern","method","decision","synthesis"),default="concept");item.add_argument("--source");item.add_argument("--description");item.add_argument("--tag",action="append",default=[])
     skills=commands.add_parser("skills");ss=skills.add_subparsers(dest="skills_command",required=True)
     item=ss.add_parser("list");item.add_argument("-w","--workspace")
     item=ss.add_parser("check");item.add_argument("-w","--workspace")
+    item=ss.add_parser("update");item.add_argument("name");item.add_argument("-w","--workspace");item.add_argument("--apply",action="store_true")
     item=ss.add_parser("export");item.add_argument("destination");item.add_argument("-w","--workspace");item.add_argument("--name")
     workflows=commands.add_parser("workflows");ws=workflows.add_subparsers(dest="workflows_command",required=True)
     item=ws.add_parser("list");item.add_argument("-w","--workspace")
@@ -81,6 +86,8 @@ def main(argv=None):
             if args.max_file_mb<1:raise ValueError("--max-file-mb must be positive")
             _emit(scan_sources(workspace,args.max_file_mb));return 0
         if args.command=="ingest":_emit(ingest_source(workspace,args.source,args.force,args.max_rows));return 0
+        if args.command=="note":
+            _emit(create_note(workspace,args.title,args.note_type,args.source,args.description,args.tag));return 0
         if args.command=="search":_emit(search_workspace(workspace,args.query,args.top));return 0
         if args.command=="query":
             command=[args.query,"--vault",str(workspace),"--limit",str(args.limit),"--json"]
@@ -106,6 +113,8 @@ def main(argv=None):
                 _emit([{"name":p.parent.name,"path":p.parent.relative_to(workspace).as_posix()} for p in sorted((workspace/"skills").glob("*/SKILL.md"))]);return 0
             if args.skills_command=="check":
                 _emit(_compare_skills(builtin_skills(),workspace/"skills"));return 0
+            if args.skills_command=="update":
+                _emit(skill_update(workspace,builtin_skills(),args.name,args.apply));return 0
             _emit(_export_skills(workspace/"skills",Path(args.destination).expanduser(),args.name));return 0
         if args.command=="workflows":
             items=list_workflows(workspace)

@@ -27,33 +27,41 @@ wbo init <path>
 wbo status -w <workspace>
 wbo scan -w <workspace>
 wbo ingest <file> -w <workspace>
+wbo note new "Source title" --type source-summary --source materials/source.pdf -w <workspace>
 wbo search "query" -w <workspace>
 wbo query "query" -w <workspace>
 wbo lint -w <workspace>
 wbo correct "new fact" --stale "old claim" -w <workspace>
 wbo validate -w <workspace> --check-secrets
 wbo skills list -w <workspace>
+wbo skills check -w <workspace>
+wbo skills update material-ingest -w <workspace>
+wbo skills update material-ingest --apply -w <workspace>
 wbo skills export <agent-skill-directory> -w <workspace>
 wbo workflows list -w <workspace>
 wbo workflows validate -w <workspace>
 wbo run start <workflow.yaml> -w <workspace>
 ```
 
-Corrections preview by default. Only add `--apply` after reviewing the proposed diff. The upstream correction tool requires an explicit `--stale` claim for applying changes.
+Ingest preserves external originals under materials/ and extracts text/assets under raw/. Note creation is additive; it creates a draft note with provenance metadata and updates the category index. AI fills and reviews the semantic content.
+
+Skill updates are preview-only by default. Review the diff before passing --apply; WBO backs up the previous local Skill under .wbo/backups/.
+
+Corrections preview by default. Only add --apply after reviewing the proposed diff. The upstream correction tool requires an explicit --stale claim for applying changes.
 
 ## Workspace layout
 
-- `inbox/`, `materials/`: unprocessed source files.
-- `raw/`: immutable extracted source text and assets; ignored by Git by default.
+- `inbox/`, `materials/`: unprocessed source files and preserved originals.
+- `raw/`: extracted source text and assets; ignored by Git by default.
 - `wiki/`: source-linked OKF v0.3 knowledge notes.
 - `skills/`: reusable task expertise and judgment.
 - `workflows/`: ordered procedures, approvals, and outputs.
 - `templates/`: reusable document and workflow templates.
 - `outputs/`: generated work products.
-- `.wbo/`: local configuration and append-only workflow run events.
+- `.wbo/`: local configuration, backups, and append-only workflow run events.
 - `manifests/`, `logs/`: local source inventory and ingestion receipts.
 
-WBO init installs six core Skills, two starter Skills, and two example Workflows. It is additive and does not overwrite existing files. It adds ignore rules for local/private workspace data to the workspace .gitignore.
+WBO init installs six core Skills, two starter Skills, two example Workflows, and templates. It is additive and does not overwrite existing files. It adds ignore rules for local/private workspace data to the workspace .gitignore.
 
 ## Included Skills
 
