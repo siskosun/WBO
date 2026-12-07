@@ -79,7 +79,7 @@ def _small_text(path):
         text=path.read_text(encoding="utf-8-sig")
     except (UnicodeError,OSError):
         return None
-    text=re.sub(r"\\s+"," ",text).casefold().strip()
+    text=re.sub(r"\s+"," ",text).casefold().strip()
     return text if len(text)>=50 else None
 
 def possible_source_matches(workspace,registry,source_id,digest,original):
