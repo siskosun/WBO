@@ -1,0 +1,2 @@
+# Security
+This repository is public. Never commit company materials, raw business data, credentials, employee or personal data, internal URLs, or confidential conclusions. Keep local source files and outputs in a separate workspace. Hashes prove file identity, not truth. Review AI diffs before updating authoritative assets. Workflow YAML is declarative and is not automatically executed. The secret scanner is basic, not complete DLP.
