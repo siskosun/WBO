@@ -80,7 +80,8 @@ def resolve_review(workspace,note,source_id,disposition,actor):
         print(f"Note: {path.relative_to(workspace)}\nOld: {old['original_path']}\nLatest: {latest['original_path']}\nDisposition: {disposition}",file=sys.stderr)
         print("For revised, confirm that the claims have actually been reviewed and revised as needed. For historical, retain the exact old reference.",file=sys.stderr)
         challenge=f"REVIEW {source_id[-8:]} {disposition}"
-        if input(f"Human: type '{challenge}' to confirm: ").strip()!=challenge:
+        print(f"Human: type '{challenge}' to confirm: ",file=sys.stderr,end="",flush=True)
+        if input().strip()!=challenge:
             raise ValueError("Review not recorded")
         if path.read_bytes()!=original:raise ValueError("Note changed while review was being confirmed")
         event={"source_id":source_id,"from_version":old["sha256"],"reviewed_against":latest["sha256"],

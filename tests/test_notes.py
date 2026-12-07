@@ -18,6 +18,8 @@ def test_create_source_note_with_provenance_and_indexes(tmp_path):
     assert (workspace/data["sources"][0]["resource"].lstrip("/")).is_file()
     assert result["source_sha256"] is not None
     assert "SHA-256" in text
+    assert "## Executive summary" in text
+    assert "## Contradictions and alternative explanations" in text
     assert "Prior-Campaign-Review.md" in (workspace/result["index"]).read_text(encoding="utf-8")
     assert result["path"] in (workspace/result["root_index"]).read_text(encoding="utf-8")
     assert validate_workspace(workspace)["ok"]

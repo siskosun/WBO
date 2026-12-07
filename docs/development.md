@@ -15,7 +15,17 @@ If the submodule was not initialized:
 
     git submodule update --init --recursive
 
-The supported developer installation is editable from the cloned repository. The upstream Knowledge Compiler scripts are invoked from the pinned submodule.
+The developer installation can use editable mode from the cloned repository. A normal wheel also bundles Skills, templates, examples, and the pinned Knowledge Compiler scripts, so end users do not need a Git checkout or submodule.
+
+Build a wheel from a recursive checkout:
+
+    python -m pip wheel . --no-deps -w dist
+
+Install the resulting wheel with pip, pipx, or uv tool. For example:
+
+    pipx install dist/wanba_business_os-0.3.1-py3-none-any.whl
+
+The Knowledge Compiler commit is recorded in wbo/upstream.json and checked against the actual Git submodule in CI.
 
 ## Local checks
 

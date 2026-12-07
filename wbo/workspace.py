@@ -2,6 +2,7 @@ from __future__ import annotations
 import os,shutil
 from pathlib import Path
 from .util import write_json,safe_path
+from .resources import resource_path
 
 DIRS=("inbox","materials","raw","wiki/sources","wiki/entities","wiki/concepts","wiki/patterns","wiki/methods","wiki/decisions","wiki/synthesis","skills","workflows","templates","outputs","manifests","logs")
 REQUIRED_IGNORES=("inbox/","materials/","raw/","outputs/","manifests/","logs/",".wbo/")
@@ -42,7 +43,7 @@ description: Entry point for this local knowledge workspace.
 }
 LEGACY={"sources":"sources","entities":"entities","concepts":"concepts","patterns":"patterns","methods":"methods","decisions":"decisions","synthesis":"synthesis"}
 def _repo_root():return Path(__file__).resolve().parents[1]
-def builtin_skills():return _repo_root()/"skills"
+def builtin_skills():return resource_path("skills")
 def _copy_tree_additive(source,target):
     copied=[]
     if not source.is_dir() or source.resolve()==target.resolve():return copied
@@ -82,7 +83,7 @@ def init_workspace(path,name=None,install_skills=True):
     agents=safe_path(root,"AGENTS.md")
     if agents.is_symlink():raise ValueError("Workspace AGENTS.md must not be a symbolic link.")
     if not agents.exists():
-        shutil.copy2(_repo_root()/"templates"/"AGENTS.md",agents)
+        shutil.copy2(resource_path("templates/AGENTS.md"),agents)
         created.append("AGENTS.md")
     config=safe_path(root,".wbo/config.json")
     if not config.exists():
@@ -93,10 +94,10 @@ def init_workspace(path,name=None,install_skills=True):
             if source.is_dir() and (source/"SKILL.md").is_file():
                 target=safe_path(root,"skills/"+source.name)
                 if not target.exists():shutil.copytree(source,target);installed.append(source.name)
-        for source in sorted((_repo_root()/"examples").glob("*.yaml")):
+        for source in sorted(resource_path("examples").glob("*.yaml")):
             target=safe_path(root,"workflows/"+source.name)
             if not target.exists():shutil.copy2(source,target);installed_workflows.append(source.name)
-        copied=_copy_tree_additive(_repo_root()/"templates",safe_path(root,"templates"))
+        copied=_copy_tree_additive(resource_path("templates"),safe_path(root,"templates"))
         installed_templates=[Path(item).relative_to(root).as_posix() for item in copied]
     return {"workspace":str(root),"created":created,"installed_skills":installed,"installed_workflows":installed_workflows,"installed_templates":installed_templates,"migrated_legacy_knowledge":migrated,"gitignore_entries_added":ignore_added}
 def resolve_workspace(explicit=None):

@@ -146,7 +146,8 @@ def approve_step(workspace,run_id,step_id,actor):
     if not actor.strip() or len(actor)>100:raise ValueError("Human actor identifier required")
     challenge=f"APPROVE {run_id[:8]} {step_id}"
     print(f"Human approval requested: {step['prompt']}",file=sys.stderr)
-    if input(f"Type exactly '{challenge}' to approve: ").strip()!=challenge:raise ValueError("Approval not recorded")
+    print(f"Type exactly '{challenge}' to approve: ",file=sys.stderr,end="",flush=True)
+    if input().strip()!=challenge:raise ValueError("Approval not recorded")
     return _append(workspace,{"at":_now(),"event":"approval_granted","run_id":run_id,"step_id":step_id,"actor":actor,"confirmation_method":"interactive-terminal","step_start_sha256":attempt})
 
 @_locked
@@ -212,3 +213,10 @@ def list_runs(workspace):
     for item in grouped.values():
         item.setdefault("status","running");item["step_events"]=sum(e["event"]=="step" for e in item["events"])
     return sorted(grouped.values(),key=lambda item:item.get("at",""),reverse=True)
+
+@_locked
+def anchor_runs(workspace):
+    """Return the current run-log chain tip for an external Git checkpoint."""
+    events=_read_events(workspace)
+    tip=events[-1].get("event_sha256",_hash_event(events[-1])) if events else "0"*64
+    return {"event_count":len(events),"tip_sha256":tip,"anchored_at":_now()}

@@ -10,7 +10,7 @@ def test_plain_text_ingest_stages_original_and_is_idempotent(tmp_path):
     assert second["status"]=="unchanged"
     assert (workspace/first["raw_paths"][0]).read_text(encoding="utf-8")==source.read_text(encoding="utf-8")
     assert (workspace/first["material_path"]).read_text(encoding="utf-8")==source.read_text(encoding="utf-8")
-    assert first["manifest_summary"]["new"]==1
+    assert first["manifest_summary"]["new"]==0
 
 def test_same_filename_different_sources_do_not_overwrite(tmp_path):
     workspace=tmp_path/"workspace";init_workspace(workspace)
@@ -21,6 +21,14 @@ def test_same_filename_different_sources_do_not_overwrite(tmp_path):
     assert one["raw_paths"][0]!=two["raw_paths"][0]
     assert (workspace/one["material_path"]).read_text(encoding="utf-8")=="first"
     assert (workspace/two["material_path"]).read_text(encoding="utf-8")=="second"
+
+def test_workspace_relative_path_precedes_current_directory(tmp_path,monkeypatch):
+    workspace=tmp_path/"workspace";init_workspace(workspace)
+    source=workspace/"materials"/"source.md";source.write_text("workspace source",encoding="utf-8")
+    outside=tmp_path/"elsewhere";outside.mkdir()
+    monkeypatch.chdir(outside)
+    result=ingest_source(workspace,"materials/source.md")
+    assert (workspace/result["material_path"]).read_text(encoding="utf-8")=="workspace source"
 
 def test_reject_unsupported_file(tmp_path):
     workspace=tmp_path/"workspace";init_workspace(workspace)

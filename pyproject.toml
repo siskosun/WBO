@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wanba-business-os"
-version = "0.3.0"
+version = "0.3.1"
 description = "A local-first, skill-based workspace for durable knowledge, Skills, and Workflows."
 requires-python = ">=3.10"
 dependencies = ["PyYAML>=6.0"]
@@ -18,7 +18,11 @@ wbo = "wbo.cli:main"
 
 [tool.setuptools]
 packages = ["wbo"]
+include-package-data = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.setuptools.package-data]
+wbo = ["upstream.json"]

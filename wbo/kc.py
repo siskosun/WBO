@@ -10,12 +10,13 @@ import uuid
 from pathlib import Path
 
 from .util import atomic_write_text,file_lock,safe_path,sha256_file
+from .resources import resource_path
 
 SCRIPTS={"query":"vault_query.py","lint":"vault_lint.py","correct":"vault_correct.py","extract":"extract_source.py"}
 
 def script_path(command):
     if command not in SCRIPTS:raise ValueError(f"Unsupported Knowledge Compiler command: {command}")
-    path=Path(__file__).resolve().parents[1]/"vendor"/"knowledge-compiler"/"scripts"/SCRIPTS[command]
+    path=resource_path("vendor/knowledge-compiler/scripts/"+SCRIPTS[command])
     if not path.is_file():raise FileNotFoundError("Knowledge Compiler submodule missing; run git submodule update --init --recursive")
     return path
 
@@ -116,3 +117,35 @@ def correct_workspace(workspace,fact,stale=None,target=None,replacement=None,app
             payload["wbo_applied_files"]=["wiki/"+relative for relative,_,_,_ in changed]
             if apply and not changed:payload["applied"]=False
             return completed.returncode,payload
+
+def lint_workspace(workspace,strict=False,strict_drift=False,timeout=300):
+    """Run Knowledge Compiler lint against a disposable wiki-only workspace."""
+    workspace=Path(workspace).resolve()
+    if timeout<1:raise ValueError("--timeout must be positive")
+    source=safe_path(workspace,"wiki")
+    if not source.is_dir() or source.is_symlink():
+        raise ValueError("Workspace wiki/ directory is missing or unsafe")
+    runtime=safe_path(workspace,".wbo")
+    runtime.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="lint-",dir=runtime) as temp:
+        staged=Path(temp);staged_wiki=staged/"wiki";staged_wiki.mkdir()
+        for item in sorted(source.rglob("*")):
+            if item.is_symlink():
+                raise ValueError(f"Symbolic link inside wiki/ is not allowed: {item.relative_to(workspace)}")
+            safe_path(workspace,item)
+            if item.is_file():
+                target=staged_wiki/item.relative_to(source)
+                target.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(item,target)
+        for name in ("index.md","log.md","purpose.md","AGENTS.md"):
+            item=safe_path(workspace,name)
+            if item.is_file():shutil.copy2(item,staged/name)
+        command=[sys.executable,str(script_path("lint")),str(staged),"--json"]
+        if strict:command.append("--strict")
+        if strict_drift:command.append("--strict-drift")
+        completed=subprocess.run(command,capture_output=True,text=True,encoding="utf-8",
+                                  errors="replace",timeout=timeout,check=False,
+                                  cwd=staged,env={**os.environ,"PYTHONUTF8":"1"})
+        if completed.stdout:sys.stdout.write(completed.stdout)
+        if completed.stderr:sys.stderr.write(completed.stderr)
+        return completed.returncode

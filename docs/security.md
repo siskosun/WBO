@@ -8,4 +8,8 @@ Keep connector credentials in the existing authorized tool or local secret store
 
 AI may draft changes but must not silently replace authoritative assets or erase history. Skill updates preview diffs and require an explicit apply flag; the prior local Skill is backed up. Workflow YAML is declarative and is not executed by the CLI. The workflow-runner Skill must inspect local scripts and obtain approval for external side effects. The interactive terminal challenge prevents ordinary flag-based self-approval, but is not strong human authentication. WBO does not sandbox the host Agent, prohibit direct OS writes, or protect against an adversarial process sharing the same user permissions. Correction is staged in a disposable wiki copy; only eligible existing notes can be written back, with backups.
 
-The secret scanner is a basic pattern check, not complete DLP. Review findings manually.
+Routine source validation and scanning use size/mtime caches for speed. They are not adversarial integrity checks; use --deep to recompute every source hash.
+
+The secret scanner is a basic pattern check, not complete DLP. Review findings manually. wbo lint operates on a disposable wiki-only copy and excludes source archives and run/output files.
+
+A terminal challenge does not authenticate a human. Configure the Agent client's deny rules for wbo run approve and wbo review resolve, and require a human to run them in a separate trusted terminal. Client-level command filters are defense in depth, not an OS boundary; a separate operating-system account or constrained execution environment is needed against a hostile process.

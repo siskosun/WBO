@@ -13,11 +13,12 @@ from pathlib import Path
 
 from .kc import script_path
 from .manifest import scan_sources
-from .source_registry import find_source,find_version,identify,load_registry,registry_path,save_registry,verify_version
+from .source_registry import find_source,find_version,identify,load_registry,registry_path,save_registry,verify_version,possible_source_matches
 from .util import file_lock,safe_path,sha256_file
+from .resources import KNOWLEDGE_COMPILER_COMMIT
 
 SUPPORTED={".pdf",".pptx",".docx",".xlsx",".csv",".md",".txt"}
-KC_PIN="8d6e9e017b32199af958a52e3604a53d220b49c2"
+KC_PIN=KNOWLEDGE_COMPILER_COMMIT
 
 def _now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -32,7 +33,10 @@ def _record(workspace,payload):
             os.fsync(handle.fileno())
 
 def _original_path(workspace,source):
-    path=Path(source).expanduser().absolute()
+    path=Path(source).expanduser()
+    if not path.is_absolute():
+        workspace_candidate=safe_path(workspace,path)
+        path=workspace_candidate if workspace_candidate.exists() else path.absolute()
     if not path.exists() or not path.is_file():
         raise FileNotFoundError(f"Source must be an existing local file: {path}")
     if path.is_symlink():raise ValueError("Symbolic-link sources are not accepted.")
@@ -91,7 +95,7 @@ def _extract(workspace,material,display_name,source_id,digest,suffix,max_rows,ti
     return {"extractor":extractor,"extraction_id":extraction_id,"options":options,
             "raw_path":(target/primary).relative_to(workspace).as_posix(),"raw_sha256":hashes,"extracted_at":_now()}
 
-def ingest_source(workspace,source,force=False,max_rows=None,historical=False,timeout=300):
+def ingest_source(workspace,source,force=False,max_rows=None,historical=False,timeout=300,version_of=None):
     workspace=Path(workspace).resolve();original=_original_path(workspace,source);suffix=original.suffix.lower()
     if suffix not in SUPPORTED:
         raise ValueError(f"Unsupported source extension: {suffix}. Supported: {', '.join(sorted(SUPPORTED))}")
@@ -100,7 +104,7 @@ def ingest_source(workspace,source,force=False,max_rows=None,historical=False,ti
     digest=sha256_file(original)
     with file_lock(registry_path(workspace),timeout=timeout+30):
         registry=load_registry(workspace)
-        source_id,identity,display_name,archived=identify(workspace,original,registry)
+        source_id,identity,display_name,archived=identify(workspace,original,registry,version_of)
         record=find_source(registry,source_id)
         if record and record["identity_sha256"]!=identity:raise ValueError("Source identity collision")
         if archived and archived["sha256"]!=digest:raise ValueError("Registered original was modified")
@@ -111,27 +115,36 @@ def ingest_source(workspace,source,force=False,max_rows=None,historical=False,ti
         if version:
             errors=verify_version(workspace,version)
             if errors:raise ValueError("; ".join(errors))
-        material=_store_original(workspace,original,source_id,digest,suffix)
+        material=safe_path(workspace,version["original_path"]) if version else _store_original(workspace,original,source_id,digest,suffix)
+        material_suffix=material.suffix.lower()
         matching=next((x for x in (version or {}).get("extractions",[]) if x.get("options")=={"max_rows":max_rows}),None)
         if matching and not force:extraction=matching;status="unchanged"
         else:
-            extraction=_extract(workspace,material,display_name,source_id,digest,suffix,max_rows,timeout)
-            status="copied" if suffix in {".md",".txt"} else "extracted"
+            extraction=_extract(workspace,material,material.name,source_id,digest,material_suffix,max_rows,timeout)
+            status="copied" if material_suffix in {".md",".txt"} else "extracted"
         is_new=version is None
         if is_new:
             version={"sha256":digest,"original_path":material.relative_to(workspace).as_posix(),
-                     "created_at":_now(),"raw_path":extraction["raw_path"],"raw_paths":[],"raw_sha256":{},"extractions":[]}
+                     "created_at":_now(),"raw_path":extraction["raw_path"],"raw_paths":[],"raw_sha256":{},"extractions":[],"observed_paths":[]}
             record["versions"].append(version)
         if not matching or force:
             version["extractions"].append(extraction);version["raw_sha256"].update(extraction["raw_sha256"])
             version["raw_paths"]=sorted(version["raw_sha256"])
+        # Store workspace-relative paths only; external absolute paths may contain private data.
+        try:observed=original.relative_to(workspace).as_posix()
+        except ValueError:observed="external:"+original.name
+        record.setdefault("observed_paths",[])
+        if observed not in record["observed_paths"]:record["observed_paths"].append(observed)
+        version.setdefault("observed_paths",[])
+        if observed not in version["observed_paths"]:version["observed_paths"].append(observed)
         # Reimporting a registered old version never rewinds the latest pointer.
         if is_new and not historical:record["latest_version"]=digest
+        matches=possible_source_matches(workspace,registry,source_id,digest,original)
         save_registry(workspace,registry)
     manifest=scan_sources(workspace,max(100,math.ceil(material.stat().st_size/(1024*1024))))
     receipt={"status":status,"source_id":source_id,"source_sha256":digest,"material_path":version["original_path"],
              "raw_paths":list(extraction["raw_sha256"]),"latest_version":record["latest_version"],
-             "historical_import":historical,"manifest_summary":manifest["summary"],"extraction_id":extraction["extraction_id"]}
+             "historical_import":historical,"version_of":version_of,"possible_matches":matches,"manifest_summary":manifest["summary"],"extraction_id":extraction["extraction_id"]}
     _record(workspace,{"at":_now(),**receipt})
     return receipt
 
@@ -140,5 +153,16 @@ def ingest_pending(workspace,force=False,max_rows=None,historical=False,timeout=
     for path in sorted(inbox.rglob("*")):
         if path.is_symlink() or not path.is_file() or path.suffix.lower() not in SUPPORTED:continue
         if any(part.startswith(".") for part in path.relative_to(inbox).parts):continue
-        results.append(ingest_source(workspace,path,force,max_rows,historical,timeout))
+        receipt=ingest_source(workspace,path,force,max_rows,historical,timeout)
+        archived=safe_path(workspace,receipt["material_path"])
+        if path.is_file() and sha256_file(path)==receipt["source_sha256"] and sha256_file(archived)==receipt["source_sha256"]:
+            path.unlink()
+            receipt["inbox_removed"]=True
+            _record(workspace,{"at":_now(),"event":"inbox_cleared","source_id":receipt["source_id"],"source_sha256":receipt["source_sha256"],"path":path.relative_to(workspace).as_posix()})
+        else:
+            receipt["inbox_removed"]=False
+            receipt["inbox_warning"]="Inbox file changed or disappeared during ingestion; it was not removed."
+        results.append(receipt)
+    manifest=scan_sources(workspace)
+    for receipt in results:receipt["manifest_summary"]=manifest["summary"]
     return results

@@ -30,7 +30,7 @@ steps:
 """,encoding="utf-8")
     return path
 
-def test_run_lifecycle_and_persistent_events(tmp_path,monkeypatch):
+def test_run_lifecycle_and_persistent_events(tmp_path,monkeypatch,capsys):
     workspace=tmp_path/"workspace";init_workspace(workspace);definition=_workflow(workspace)
     request=workspace/"inbox/request.md";request.write_text("Original",encoding="utf-8")
     with pytest.raises(ValueError,match="Missing required"):start_run(workspace,"sample.yaml",{})
@@ -48,8 +48,9 @@ def test_run_lifecycle_and_persistent_events(tmp_path,monkeypatch):
     monkeypatch.setattr(sys.stdin,"isatty",lambda:False)
     with pytest.raises(ValueError,match="interactive"):approve_step(workspace,rid,"approve","agent")
     monkeypatch.setattr(sys.stdin,"isatty",lambda:True)
-    monkeypatch.setattr(builtins,"input",lambda _:f"APPROVE {rid[:8]} approve")
+    monkeypatch.setattr(builtins,"input",lambda:f"APPROVE {rid[:8]} approve")
     approve_step(workspace,rid,"approve","human")
+    assert "Type exactly" not in capsys.readouterr().out
     record_step(workspace,rid,"approve","failed")
     record_step(workspace,rid,"approve","started")
     with pytest.raises(ValueError,match="this attempt"):record_step(workspace,rid,"approve","completed")
@@ -96,3 +97,18 @@ def test_cli_exact_commands(tmp_path,monkeypatch,capsys):
     assert main(["run","resume",rid])==0
     assert json.loads(capsys.readouterr().out)["next_step"]=="approve"
     assert main(["run","finish",rid,"--status","cancelled"])==0
+
+def test_run_anchor_reports_chain_tip(tmp_path):
+    import json
+    from wbo.runs import anchor_runs
+    workspace=tmp_path/"workspace";init_workspace(workspace)
+    empty=anchor_runs(workspace)
+    assert empty["event_count"]==0
+    assert empty["tip_sha256"]=="0"*64
+    _workflow(workspace)
+    request=workspace/"inbox"/"request.md";request.write_text("source",encoding="utf-8")
+    start_run(workspace,"sample.yaml",{"goal":"draft","request":"inbox/request.md"})
+    anchor=anchor_runs(workspace)
+    events=[json.loads(line) for line in (workspace/".wbo"/"runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert anchor["event_count"]==1
+    assert anchor["tip_sha256"]==events[-1]["event_sha256"]
