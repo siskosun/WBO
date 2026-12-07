@@ -23,9 +23,9 @@ def test_run_lifecycle_and_persistent_events(tmp_path):
     workspace=tmp_path/"workspace";init_workspace(workspace);_workflow(workspace)
     started=start_run(workspace,"sample.yaml",["inbox/request.md"]);rid=started["run_id"]
     with pytest.raises(ValueError):finish_run(workspace,rid,"completed")
+    with pytest.raises(ValueError):record_step(workspace,rid,"approve","started")
     record_step(workspace,rid,"draft","started")
     record_step(workspace,rid,"draft","completed","Draft ready","outputs/draft.md")
-    with pytest.raises(ValueError):record_step(workspace,rid,"approve","started")
     record_step(workspace,rid,"approve","started")
     with pytest.raises(ValueError):record_step(workspace,rid,"approve","completed")
     record_step(workspace,rid,"approve","completed","User approved","",approval_confirmed=True)
