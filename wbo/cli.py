@@ -26,7 +26,7 @@ def _parser():
     commands.choices["scan"].add_argument("--max-file-mb",type=int,default=100)
     commands.choices["validate"].add_argument("--check-secrets",action="store_true")
     item=commands.add_parser("search");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--top",type=int,default=10);item.add_argument("--scope",choices=("all","wiki","raw","skills","workflows","templates","outputs"),default="all")
-    item=commands.add_parser("ingest");item.add_argument("source",nargs="?");item.add_argument("-w","--workspace");item.add_argument("--force",action="store_true");item.add_argument("--max-rows",type=int);item.add_argument("--pending",action="store_true");item.add_argument("--historical",action="store_true");item.add_argument("--timeout",type=int,default=300)
+    item=commands.add_parser("ingest");item.add_argument("source",nargs="?");item.add_argument("-w","--workspace");item.add_argument("--force",action="store_true");item.add_argument("--max-rows",type=int);item.add_argument("--pending",action="store_true");item.add_argument("--historical",action="store_true");item.add_argument("--timeout",type=int,default=300);item.add_argument("--version-of")
     item=commands.add_parser("query");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--limit",type=int,default=10);item.add_argument("--include-raw",action="store_true")
     item=commands.add_parser("lint");item.add_argument("-w","--workspace");item.add_argument("--strict",action="store_true");item.add_argument("--strict-drift",action="store_true")
     item=commands.add_parser("correct");item.add_argument("fact");item.add_argument("-w","--workspace");item.add_argument("--stale");item.add_argument("--target");item.add_argument("--replacement");item.add_argument("--apply",action="store_true")
@@ -97,7 +97,7 @@ def main(argv=None):
             _emit(scan_sources(workspace,args.max_file_mb));return 0
         if args.command=="ingest":
             if bool(args.source)==bool(args.pending):raise ValueError("Provide one source file or --pending")
-            result=ingest_pending(workspace,args.force,args.max_rows,args.historical,args.timeout) if args.pending else ingest_source(workspace,args.source,args.force,args.max_rows,args.historical,args.timeout)
+            result=ingest_pending(workspace,args.force,args.max_rows,args.historical,args.timeout) if args.pending else ingest_source(workspace,args.source,args.force,args.max_rows,args.historical,args.timeout,args.version_of)
             _emit(result);return 0
         if args.command=="review":
             _emit(list_reviews(workspace) if args.review_command=="list" else resolve_review(workspace,args.note,args.source_id,args.disposition,args.actor));return 0

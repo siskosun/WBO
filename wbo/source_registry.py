@@ -47,21 +47,45 @@ def lookup_path(registry,relative):
                 return source,version
     return None
 
-def identify(workspace,original,registry):
+def identify(workspace,original,registry,version_of=None):
     try:relative=original.relative_to(workspace).as_posix()
     except ValueError:relative=None
-    if relative:
-        match=lookup_path(registry,relative)
-        if match:
-            source,version=match
-            if relative!=version["original_path"]:
-                raise ValueError("Raw extraction is not an original source")
-            return source["source_id"],source["identity_sha256"],source["display_name"],version
-        if relative.startswith("raw/"):
+    match=lookup_path(registry,relative) if relative else None
+    if match:
+        source,version=match
+        if relative!=version["original_path"]:
             raise ValueError("Raw extraction is not an original source")
+        if version_of and source["source_id"]!=version_of:
+            raise ValueError("The input is already registered under a different source ID")
+        return source["source_id"],source["identity_sha256"],source["display_name"],version
+    if relative and relative.startswith("raw/"):
+        raise ValueError("Raw extraction is not an original source")
+    if version_of:
+        source=find_source(registry,version_of)
+        if not source:
+            raise ValueError(f"Unknown source ID for --version-of: {version_of}")
+        return source["source_id"],source["identity_sha256"],source["display_name"],None
     identity="workspace:"+relative if relative is not None else "external:"+os.path.normcase(str(original))
     digest=hashlib.sha256(identity.encode("utf-8")).hexdigest()
     return "src-"+digest[:32],digest,original.name,None
+
+def possible_source_matches(registry,source_id,digest,filename):
+    filename=Path(filename).name.casefold()
+    matches=[]
+    for source in registry["sources"]:
+        if source["source_id"]==source_id:
+            continue
+        reasons=[]
+        if any(v.get("sha256")==digest for v in source.get("versions",[])):
+            reasons.append("same_sha256")
+        names=[source.get("display_name","")]+[Path(p).name for p in source.get("observed_paths",[])]
+        if any(str(name).casefold()==filename for name in names if name):
+            reasons.append("same_filename")
+        if reasons:
+            matches.append({"source_id":source["source_id"],"display_name":source.get("display_name",""),
+                            "latest_version":source.get("latest_version"),"match_reasons":reasons,
+                            "note":"Possible same source; not merged automatically."})
+    return matches
 
 def verify_version(workspace,version):
     paths={version["original_path"]:version["sha256"],**version.get("raw_sha256",{})}
