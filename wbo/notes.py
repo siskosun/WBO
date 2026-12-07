@@ -59,27 +59,27 @@ def create_note(workspace,title,note_type="concept",source=None,description=None
     template_path=safe_path(workspace,"templates/knowledge/"+template_name)
     if template_path.is_file():
         template=template_path.read_text(encoding="utf-8")
-        match=re.match(r"\\A---\\s*\\n(.*?)\\n---[ \\t]*(?:\\n|$)",template,re.S)
+        match=re.match(r"\A---\s*\n(.*?)\n---[ \t]*(?:\n|$)",template,re.S)
         if not match:raise ValueError(f"Invalid knowledge template: {template_path.relative_to(workspace)}")
         template_metadata=yaml.safe_load(match.group(1))
         if not isinstance(template_metadata,dict):raise ValueError("Knowledge template frontmatter must be a mapping")
         template_metadata.update(metadata)
-        body=template[match.end():].lstrip("\\n")
+        body=template[match.end():].lstrip("\n")
         if note_type=="source-summary":
             body=body.replace("# Source Summary",f"# {heading}",1)
         else:
-            body=body.replace("# Summary",f"# {heading}\\n\\n## Summary",1)
+            body=body.replace("# Summary",f"# {heading}\n\n## Summary",1)
         if provenance:
-            provenance_lines="\\n".join(f"- {item['resource']} (SHA-256: {item['version']})" for item in sources)
+            provenance_lines="\n".join(f"- {item['resource']} (SHA-256: {item['version']})" for item in sources)
             if "## Provenance" in body:
-                body=body.replace("## Provenance","## Provenance\\n\\n"+provenance_lines,1)
-            else:body=body.rstrip()+"\\n\\n## Provenance\\n\\n"+provenance_lines+"\\n"
+                body=body.replace("## Provenance","## Provenance\n\n"+provenance_lines,1)
+            else:body=body.rstrip()+"\n\n## Provenance\n\n"+provenance_lines+"\n"
         metadata=template_metadata
     else:
-        body=f"# {heading}\\n\\n## Summary\\n\\n## Facts\\n\\n## Calculations\\n\\n## Inferences\\n\\n## Unknowns and limitations\\n\\n## Related assets\\n"
-        if provenance:body+="\\n## Provenance\\n\\n"+provenance
+        body=f"# {heading}\n\n## Summary\n\n## Facts\n\n## Calculations\n\n## Inferences\n\n## Unknowns and limitations\n\n## Related assets\n"
+        if provenance:body+="\n## Provenance\n\n"+provenance
     frontmatter=yaml.safe_dump(metadata,allow_unicode=True,sort_keys=False).strip()
-    body=f"---\\n{frontmatter}\\n---\\n\\n{body.rstrip()}\\n"
+    body=f"---\n{frontmatter}\n---\n\n{body.rstrip()}\n"
     atomic_write_text(target,body)
     encoded=quote(filename,safe="-_.");safe_title=title.replace("[","\\[").replace("]","\\]")
     category_index=safe_path(workspace,folder/"index.md")
