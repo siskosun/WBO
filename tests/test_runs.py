@@ -30,7 +30,7 @@ steps:
 """,encoding="utf-8")
     return path
 
-def test_run_lifecycle_and_persistent_events(tmp_path,monkeypatch):
+def test_run_lifecycle_and_persistent_events(tmp_path,monkeypatch,capsys):
     workspace=tmp_path/"workspace";init_workspace(workspace);definition=_workflow(workspace)
     request=workspace/"inbox/request.md";request.write_text("Original",encoding="utf-8")
     with pytest.raises(ValueError,match="Missing required"):start_run(workspace,"sample.yaml",{})
@@ -50,6 +50,7 @@ def test_run_lifecycle_and_persistent_events(tmp_path,monkeypatch):
     monkeypatch.setattr(sys.stdin,"isatty",lambda:True)
     monkeypatch.setattr(builtins,"input",lambda _:f"APPROVE {rid[:8]} approve")
     approve_step(workspace,rid,"approve","human")
+    assert "Type exactly" not in capsys.readouterr().out
     record_step(workspace,rid,"approve","failed")
     record_step(workspace,rid,"approve","started")
     with pytest.raises(ValueError,match="this attempt"):record_step(workspace,rid,"approve","completed")
