@@ -56,3 +56,46 @@ def test_invalid_workflow_is_rejected_by_both_commands(tmp_path,monkeypatch,caps
     assert main(["workflows","validate"])==1
     capsys.readouterr()
     assert main(["validate"])==1
+
+def test_real_upstream_correction_preview_and_apply(tmp_path):
+    from wbo.kc import correct_workspace
+    workspace=tmp_path/"workspace";init_workspace(workspace)
+    note=workspace/"wiki"/"concepts"/"capacity.md"
+    note.write_text("""---
+title: Capacity Plan
+type: concept
+status: active
+description: Current capacity definition
+sources: []
+---
+# Capacity Plan
+
+## Facts
+
+The active capacity is 10 units.
+""",encoding="utf-8")
+    original=note.read_text(encoding="utf-8")
+    code,preview=correct_workspace(
+        workspace,
+        "The active capacity is now 20 units.",
+        stale="The active capacity is 10 units.",
+        target="wiki/concepts/capacity.md",
+        replacement="The active capacity is 20 units.",
+        apply=False,
+    )
+    assert code==0,preview
+    assert note.read_text(encoding="utf-8")==original
+    code,result=correct_workspace(
+        workspace,
+        "The active capacity is now 20 units.",
+        stale="The active capacity is 10 units.",
+        target="wiki/concepts/capacity.md",
+        replacement="The active capacity is 20 units.",
+        apply=True,
+    )
+    assert code==0,result
+    assert result["wbo_applied_files"]==["wiki/concepts/capacity.md"]
+    assert "The active capacity is 20 units." in note.read_text(encoding="utf-8")
+    assert "The active capacity is 10 units." not in note.read_text(encoding="utf-8")
+    backup=workspace/result["wbo_backup_path"]/"concepts"/"capacity.md"
+    assert backup.read_text(encoding="utf-8")==original
