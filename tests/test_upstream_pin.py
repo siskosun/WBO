@@ -13,8 +13,10 @@ def test_upstream_commit_metadata_matches_submodule_and_gitlink():
     assert gitlink[2]==submodule
 
 def test_package_and_project_versions_match():
-    import tomllib
+    import re
     from wbo import __version__
     root=Path(__file__).resolve().parents[1]
-    project=tomllib.loads((root/"pyproject.toml").read_text(encoding="utf-8"))
-    assert __version__==project["project"]["version"]
+    project=(root/"pyproject.toml").read_text(encoding="utf-8")
+    match=re.search(r'(?m)^version = "([^"]+)"
+,project)
+    assert match and __version__==match.group(1)
