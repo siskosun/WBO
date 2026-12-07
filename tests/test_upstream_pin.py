@@ -17,6 +17,5 @@ def test_package_and_project_versions_match():
     from wbo import __version__
     root=Path(__file__).resolve().parents[1]
     project=(root/"pyproject.toml").read_text(encoding="utf-8")
-    match=re.search(r'(?m)^version = "([^"]+)"
-,project)
+    match=re.search('version = "([^"]+)"',project)
     assert match and __version__==match.group(1)
