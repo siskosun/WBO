@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+
+from .util import safe_path, sha256_file, write_json
+
+def registry_path(workspace):
+    return safe_path(workspace, "manifests/source-registry.json")
+
+def load_registry(workspace):
+    path=registry_path(workspace)
+    if not path.exists():
+        return {"schema_version":1,"sources":[]}
+    data=json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data,dict) or data.get("schema_version")!=1 or not isinstance(data.get("sources"),list):
+        raise ValueError("Invalid source registry")
+    seen=set()
+    for source in data["sources"]:
+        if not isinstance(source,dict) or not re.fullmatch(r"src-[0-9a-f]{32}",str(source.get("source_id",""))) or source["source_id"] in seen:
+            raise ValueError("Invalid or duplicate source ID")
+        seen.add(source["source_id"])
+        versions=source.get("versions")
+        if not isinstance(versions,list) or any(not isinstance(v,dict) or not re.fullmatch(r"[0-9a-f]{64}",str(v.get("sha256",""))) for v in versions):
+            raise ValueError("Invalid source versions")
+        hashes=[v["sha256"] for v in versions]
+        if len(hashes)!=len(set(hashes)) or source.get("latest_version") not in hashes:
+            raise ValueError("Invalid source version registry")
+    return data
+
+def save_registry(workspace,registry):
+    write_json(registry_path(workspace),registry)
+
+def find_source(registry,source_id):
+    return next((s for s in registry["sources"] if s["source_id"]==source_id),None)
+
+def find_version(source,digest):
+    return next((v for v in source["versions"] if v["sha256"]==digest),None)
+
+def lookup_path(registry,relative):
+    relative=str(relative).replace("\\","/").lstrip("/")
+    for source in registry["sources"]:
+        for version in source["versions"]:
+            if version["original_path"]==relative or relative in version.get("raw_sha256",{}):
+                return source,version
+    return None
+
+def identify(workspace,original,registry):
+    try:relative=original.relative_to(workspace).as_posix()
+    except ValueError:relative=None
+    if relative:
+        match=lookup_path(registry,relative)
+        if match:
+            source,version=match
+            if relative!=version["original_path"]:
+                raise ValueError("Raw extraction is not an original source")
+            return source["source_id"],source["identity_sha256"],source["display_name"],version
+        if relative.startswith("raw/"):
+            raise ValueError("Raw extraction is not an original source")
+    identity="workspace:"+relative if relative is not None else "external:"+os.path.normcase(str(original))
+    digest=hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    return "src-"+digest[:32],digest,original.name,None
+
+def verify_version(workspace,version):
+    paths={version["original_path"]:version["sha256"],**version.get("raw_sha256",{})}
+    errors=[]
+    for relative,expected in paths.items():
+        try:
+            path=safe_path(workspace,relative)
+            if not path.is_file():errors.append(f"Missing source version file: {relative}")
+            elif sha256_file(path)!=expected:errors.append(f"Source version hash mismatch: {relative}")
+        except (OSError,ValueError) as exc:
+            errors.append(f"Unsafe source version path {relative}: {exc}")
+    return errors
+
+def reference(source,version):
+    return {"id":source["source_id"],"version":version["sha256"],
+            "resource":"/"+version["original_path"],
+            "raw_resource":"/"+version["raw_path"] if version.get("raw_path") else None,
+            "title":source["display_name"]}
+
+def verify_reference(registry,ref):
+    source=find_source(registry,ref.get("id"))
+    if not source or not ref.get("version"):
+        return None,["Unregistered or legacy source reference; ingest and review before treating as versioned evidence"]
+    version=find_version(source,ref["version"])
+    if not version:return source,["Referenced source version is not registered"]
+    errors=[]
+    if ref.get("resource")!="/"+version["original_path"]:errors.append("Source resource does not match registered version")
+    raw=ref.get("raw_resource")
+    if raw is not None and (not isinstance(raw,str) or raw.lstrip("/") not in version.get("raw_sha256",{})):
+        errors.append("Raw resource does not match registered version")
+    return source,errors

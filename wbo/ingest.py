@@ -1,66 +1,144 @@
 from __future__ import annotations
-import json,math,shutil,subprocess,sys
+
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
 from datetime import datetime,timezone
 from pathlib import Path
+
+from .kc import script_path
 from .manifest import scan_sources
-from .util import sha256_file
+from .source_registry import find_source,find_version,identify,load_registry,registry_path,save_registry,verify_version
+from .util import file_lock,safe_path,sha256_file
 
 SUPPORTED={".pdf",".pptx",".docx",".xlsx",".csv",".md",".txt"}
+KC_PIN="8d6e9e017b32199af958a52e3604a53d220b49c2"
+
+def _now():
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
 def _record(workspace,payload):
-    path=workspace/"manifests"/"ingest-history.jsonl";path.parent.mkdir(parents=True,exist_ok=True)
-    with path.open("a",encoding="utf-8") as handle:
-        handle.write(json.dumps(payload,ensure_ascii=False)+"\n");handle.flush()
-def _inside(path,root):
-    try:return path.resolve().is_relative_to(root.resolve())
-    except (OSError,ValueError):return False
-def _stage_source(workspace,source,digest):
-    inbox=workspace/"inbox";materials=workspace/"materials"
-    if _inside(source,inbox) or _inside(source,materials):return source
-    materials.mkdir(parents=True,exist_ok=True)
-    target=materials/source.name
+    path=safe_path(workspace,"manifests/ingest-history.jsonl")
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with file_lock(path):
+        with path.open("a",encoding="utf-8",newline="\n") as handle:
+            handle.write(json.dumps(payload,ensure_ascii=False)+"\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+def _original_path(workspace,source):
+    path=Path(source).expanduser().absolute()
+    if not path.exists() or not path.is_file():
+        raise FileNotFoundError(f"Source must be an existing local file: {path}")
+    if path.is_symlink():raise ValueError("Symbolic-link sources are not accepted.")
+    if path.is_relative_to(workspace):path=safe_path(workspace,path)
+    return path.resolve()
+
+def _store_original(workspace,original,source_id,digest,suffix):
+    target=safe_path(workspace,f"materials/{source_id}/versions/{digest}/original{suffix}")
+    target.parent.mkdir(parents=True,exist_ok=True)
     if target.exists():
-        if target.is_file() and sha256_file(target)==digest:return target
-        target=materials/f"{source.stem}-{digest[:8]}{source.suffix}"
-        if target.exists() and sha256_file(target)==digest:return target
-        if target.exists():target=materials/f"{source.stem}-{digest}{source.suffix}"
-    if not target.exists():shutil.copy2(source,target)
+        if not target.is_file() or sha256_file(target)!=digest:
+            raise ValueError(f"Stored original hash mismatch: {target.relative_to(workspace)}")
+        return target
+    fd,name=tempfile.mkstemp(prefix=".wbo-",dir=target.parent);os.close(fd)
+    stage=Path(name)
+    try:
+        shutil.copy2(original,stage)
+        if sha256_file(stage)!=digest or sha256_file(original)!=digest:
+            raise ValueError("Original changed during ingestion")
+        if target.exists():raise ValueError("Original archive path appeared during ingestion")
+        stage.rename(target)
+    finally:stage.unlink(missing_ok=True)
     return target
-def _raw_text_target(raw,material,digest):
-    target=raw/(material.stem+".md")
-    if target.exists() and sha256_file(target)!=digest:target=raw/f"{material.stem}-{digest[:8]}.md"
-    return target
-def ingest_source(workspace,source,force=False,max_rows=None):
-    original=Path(source).expanduser()
-    if not original.exists() or not original.is_file():raise FileNotFoundError(f"Source must be an existing local file: {original}")
-    if original.is_symlink():raise ValueError("Symbolic-link sources are not accepted.")
+
+def _extract(workspace,material,display_name,source_id,digest,suffix,max_rows,timeout):
+    raw_root=safe_path(workspace,f"raw/{source_id}/versions/{digest}")
+    raw_root.mkdir(parents=True,exist_ok=True)
+    options={"max_rows":max_rows}
+    extractor="verbatim-v1" if suffix in {".md",".txt"} else "kc-"+KC_PIN[:12]
+    extraction_id=extractor+"-"+uuid.uuid4().hex[:12]
+    target=safe_path(workspace,raw_root/extraction_id)
+    runtime=safe_path(workspace,".wbo");runtime.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="extract-",dir=runtime) as temp:
+        staging=Path(temp);staged_raw=staging/"raw";staged_raw.mkdir()
+        if suffix in {".md",".txt"}:
+            shutil.copy2(material,staged_raw/"source.md")
+        else:
+            # The upstream extractor receives a staged copy, never the original or live vault.
+            input_dir=staging/"input";input_dir.mkdir()
+            source=input_dir/Path(display_name).name
+            shutil.copy2(material,source)
+            cmd=[sys.executable,str(script_path("extract")),str(source),"--vault",str(staging),"--force"]
+            if max_rows is not None:cmd.extend(["--max-rows",str(max_rows)])
+            result=subprocess.run(cmd,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=timeout,check=False,env={**os.environ,"PYTHONUTF8":"1"})
+            if result.returncode!=0:
+                raise RuntimeError(f"Knowledge Compiler extraction failed (exit {result.returncode}): {result.stderr[-2000:] or result.stdout[-2000:]}")
+        extracted=[]
+        for path in sorted(staged_raw.rglob("*")):
+            if path.is_symlink():raise ValueError("Extractor produced a symbolic link")
+            if path.is_file() and not path.name.startswith("."):extracted.append(path.relative_to(staged_raw))
+        primary=next((p for p in extracted if p.suffix.lower()==".md"),None)
+        if primary is None:raise RuntimeError("Extractor produced no Markdown file")
+        if target.exists():raise FileExistsError("Extraction snapshot already exists")
+        staged_raw.rename(target)
+    hashes={(target/p).relative_to(workspace).as_posix():sha256_file(target/p) for p in extracted}
+    return {"extractor":extractor,"extraction_id":extraction_id,"options":options,
+            "raw_path":(target/primary).relative_to(workspace).as_posix(),"raw_sha256":hashes,"extracted_at":_now()}
+
+def ingest_source(workspace,source,force=False,max_rows=None,historical=False,timeout=300):
+    workspace=Path(workspace).resolve();original=_original_path(workspace,source);suffix=original.suffix.lower()
+    if suffix not in SUPPORTED:
+        raise ValueError(f"Unsupported source extension: {suffix}. Supported: {', '.join(sorted(SUPPORTED))}")
     if max_rows is not None and max_rows<1:raise ValueError("--max-rows must be positive")
-    original=original.resolve();suffix=original.suffix.lower()
-    if suffix not in SUPPORTED:raise ValueError(f"Unsupported source extension: {suffix}. Supported: {', '.join(sorted(SUPPORTED))}")
-    digest=sha256_file(original);now=datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-    material=_stage_source(workspace,original,digest);material_rel=material.relative_to(workspace).as_posix()
-    scan_limit=max(100,math.ceil(material.stat().st_size/(1024*1024)))
-    manifest=scan_sources(workspace,scan_limit)
-    raw=workspace/"raw";raw.mkdir(parents=True,exist_ok=True)
-    common={"source_original":str(original),"material_path":material_rel,"source_sha256":digest,"manifest_summary":manifest["summary"]}
-    if suffix in {".md",".txt"}:
-        target=_raw_text_target(raw,material,digest);existed=target.exists()
-        if force or not existed:shutil.copyfile(material,target)
-        result={"status":"unchanged" if existed and not force else "copied","raw_paths":[target.relative_to(workspace).as_posix()],**common,"note":"Plain-text source copied verbatim; semantic compilation is still required."}
-    else:
-        script=Path(__file__).resolve().parents[1]/"vendor"/"knowledge-compiler"/"scripts"/"extract_source.py"
-        if not script.is_file():raise FileNotFoundError("Knowledge Compiler submodule is missing. Run: git submodule update --init --recursive")
-        before={p.relative_to(workspace).as_posix():sha256_file(p) for p in raw.rglob("*.md") if p.is_file()}
-        command=[sys.executable,str(script),str(material),"--vault",str(workspace)]
-        if force:command.append("--force")
-        if max_rows is not None:command.extend(["--max-rows",str(max_rows)])
-        completed=subprocess.run(command,capture_output=True,text=True,check=False)
-        after={p.relative_to(workspace).as_posix():sha256_file(p) for p in raw.rglob("*.md") if p.is_file()}
-        changed=[path for path,value in after.items() if before.get(path)!=value]
-        if not changed:
-            changed=[path for path in after if digest in (workspace/path).read_text(encoding="utf-8",errors="replace")]
-        result={"status":"extracted" if completed.returncode==0 else "failed","raw_paths":changed,"stdout":completed.stdout[-12000:],"stderr":completed.stderr[-12000:],"return_code":completed.returncode,**common}
-        if completed.returncode!=0:
-            _record(workspace,{"at":now,**result})
-            raise RuntimeError(f"Knowledge Compiler extraction failed (exit {completed.returncode}).\n{completed.stderr[-4000:]}")
-    _record(workspace,{"at":now,**result})
-    return result
+    if timeout<1:raise ValueError("--timeout must be positive")
+    digest=sha256_file(original)
+    with file_lock(registry_path(workspace),timeout=timeout+30):
+        registry=load_registry(workspace)
+        source_id,identity,display_name,archived=identify(workspace,original,registry)
+        record=find_source(registry,source_id)
+        if record and record["identity_sha256"]!=identity:raise ValueError("Source identity collision")
+        if archived and archived["sha256"]!=digest:raise ValueError("Registered original was modified")
+        if record is None:
+            record={"source_id":source_id,"identity_sha256":identity,"display_name":display_name,"latest_version":digest,"versions":[]}
+            registry["sources"].append(record)
+        version=find_version(record,digest)
+        if version:
+            errors=verify_version(workspace,version)
+            if errors:raise ValueError("; ".join(errors))
+        material=_store_original(workspace,original,source_id,digest,suffix)
+        matching=next((x for x in (version or {}).get("extractions",[]) if x.get("options")=={"max_rows":max_rows}),None)
+        if matching and not force:extraction=matching;status="unchanged"
+        else:
+            extraction=_extract(workspace,material,display_name,source_id,digest,suffix,max_rows,timeout)
+            status="copied" if suffix in {".md",".txt"} else "extracted"
+        is_new=version is None
+        if is_new:
+            version={"sha256":digest,"original_path":material.relative_to(workspace).as_posix(),
+                     "created_at":_now(),"raw_path":extraction["raw_path"],"raw_paths":[],"raw_sha256":{},"extractions":[]}
+            record["versions"].append(version)
+        if not matching or force:
+            version["extractions"].append(extraction);version["raw_sha256"].update(extraction["raw_sha256"])
+            version["raw_paths"]=sorted(version["raw_sha256"])
+        # Reimporting a registered old version never rewinds the latest pointer.
+        if is_new and not historical:record["latest_version"]=digest
+        save_registry(workspace,registry)
+    manifest=scan_sources(workspace,max(100,math.ceil(material.stat().st_size/(1024*1024))))
+    receipt={"status":status,"source_id":source_id,"source_sha256":digest,"material_path":version["original_path"],
+             "raw_paths":list(extraction["raw_sha256"]),"latest_version":record["latest_version"],
+             "historical_import":historical,"manifest_summary":manifest["summary"],"extraction_id":extraction["extraction_id"]}
+    _record(workspace,{"at":_now(),**receipt})
+    return receipt
+
+def ingest_pending(workspace,force=False,max_rows=None,historical=False,timeout=300):
+    inbox=safe_path(workspace,"inbox");results=[]
+    for path in sorted(inbox.rglob("*")):
+        if path.is_symlink() or not path.is_file() or path.suffix.lower() not in SUPPORTED:continue
+        if any(part.startswith(".") for part in path.relative_to(inbox).parts):continue
+        results.append(ingest_source(workspace,path,force,max_rows,historical,timeout))
+    return results
