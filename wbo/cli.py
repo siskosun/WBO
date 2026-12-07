@@ -7,7 +7,7 @@ from .ingest import ingest_source,ingest_pending
 from .source_registry import load_registry
 from .review import list_reviews,resolve_review
 from .notes import create_note
-from .kc import run as run_kc,script_path
+from .kc import run as run_kc,script_path,correct_workspace
 from .manifest import scan_sources
 from .runs import approve_step,finish_run,list_runs,record_step,start_run,show_run
 from .search import search_workspace
@@ -115,12 +115,8 @@ def main(argv=None):
             if args.strict_drift:command.append("--strict-drift")
             return run_kc("lint",command)
         if args.command=="correct":
-            command=[args.fact,"--vault-path",str(workspace),"--json"]
-            if args.stale:command.extend(["--stale",args.stale])
-            if args.target:command.extend(["--target",args.target])
-            if args.replacement:command.extend(["--replacement",args.replacement])
-            if args.apply:command.append("--apply")
-            return run_kc("correct",command)
+            code,payload=correct_workspace(workspace,args.fact,args.stale,args.target,args.replacement,args.apply)
+            _emit(payload);return code
         if args.command=="validate":
             result=validate_workspace(workspace,args.check_secrets);_emit(result);return 0 if result["ok"] else 1
         if args.command=="skills":
