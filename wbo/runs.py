@@ -23,6 +23,12 @@ def _run_events(workspace,run_id):
     events=[event for event in _read_events(workspace) if event.get("run_id")==run_id]
     if not events or events[0].get("event")!="run_started":raise ValueError(f"Unknown run: {run_id}")
     return events
+def _load_run_workflow(workspace,run_event):
+    root=(workspace/"workflows").resolve();path=(workspace/run_event["workflow_path"]).resolve()
+    if not path.is_relative_to(root):raise ValueError("Workflow path escapes workspace.")
+    data=load_workflow(path);errors=validate_workflow(data,workspace)
+    if errors:raise ValueError("Workflow is no longer valid: "+"; ".join(errors))
+    return data
 def start_run(workspace,workflow_ref,input_refs=None):
     root=(workspace/"workflows").resolve();candidate=(root/workflow_ref).resolve()
     if not candidate.is_relative_to(root) or not candidate.is_file():raise ValueError("Workflow must be an existing file under workflows/.")
@@ -30,30 +36,39 @@ def start_run(workspace,workflow_ref,input_refs=None):
     if errors:raise ValueError("Invalid workflow: "+"; ".join(errors))
     event={"at":_now(),"event":"run_started","run_id":uuid.uuid4().hex,"workflow_id":data["id"],"workflow_version":str(data["version"]),"workflow_path":candidate.relative_to(workspace).as_posix(),"input_refs":input_refs or []}
     _append(workspace,event);return event
-def record_step(workspace,run_id,step_id,status,summary="",output_ref=""):
+def record_step(workspace,run_id,step_id,status,summary="",output_ref="",approval_confirmed=False):
     if status not in {"started","completed","failed","skipped"}:raise ValueError("Invalid step status.")
     events=_run_events(workspace,run_id)
     if any(event.get("event")=="run_finished" for event in events):raise ValueError("Run is already finished.")
-    workflow_path=(workspace/events[0]["workflow_path"]).resolve()
-    if not workflow_path.is_relative_to((workspace/"workflows").resolve()):raise ValueError("Workflow path escapes workspace.")
-    data=load_workflow(workflow_path);step_ids={step.get("id") for step in data.get("steps",[]) if isinstance(step,dict)}
-    if step_id not in step_ids:raise ValueError(f"Unknown workflow step: {step_id}")
+    data=_load_run_workflow(workspace,events[0]);steps=data["steps"]
+    step_index=next((i for i,step in enumerate(steps) if step.get("id")==step_id),None)
+    if step_index is None:raise ValueError(f"Unknown workflow step: {step_id}")
+    step=steps[step_index]
     previous=[event for event in events if event.get("event")=="step" and event.get("step_id")==step_id]
     last=previous[-1].get("status") if previous else None
     if last in {"completed","skipped"}:raise ValueError(f"Step already terminal: {step_id}")
-    if status=="started" and last=="started":raise ValueError(f"Step already started: {step_id}")
+    if status=="started":
+        if last=="started":raise ValueError(f"Step already started: {step_id}")
+        latest={}
+        for event in events:
+            if event.get("event")=="step":latest[event["step_id"]]=event["status"]
+        incomplete=[item["id"] for item in steps[:step_index] if latest.get(item["id"]) not in {"completed","skipped"}]
+        if incomplete:raise ValueError("Earlier workflow steps are not complete: "+", ".join(incomplete))
+    elif last!="started":
+        raise ValueError(f"Step must be marked started before it can become {status}: {step_id}")
+    if step.get("type")=="user_approval" and status=="completed" and not approval_confirmed:
+        raise ValueError("A user_approval step can be completed only after explicit human approval; pass --approval-confirmed.")
     event={"at":_now(),"event":"step","run_id":run_id,"step_id":step_id,"status":status}
     if summary:event["summary"]=summary[:2000]
     if output_ref:event["output_ref"]=output_ref
+    if approval_confirmed:event["approval_confirmed"]=True
     _append(workspace,event);return event
 def finish_run(workspace,run_id,status,summary=""):
     if status not in {"completed","failed","cancelled"}:raise ValueError("Invalid run status.")
     events=_run_events(workspace,run_id)
     if any(event.get("event")=="run_finished" for event in events):raise ValueError("Run is already finished.")
     if status=="completed":
-        path=(workspace/events[0]["workflow_path"]).resolve()
-        if not path.is_relative_to((workspace/"workflows").resolve()):raise ValueError("Workflow path escapes workspace.")
-        data=load_workflow(path);latest={}
+        data=_load_run_workflow(workspace,events[0]);latest={}
         for event in events:
             if event.get("event")=="step":latest[event["step_id"]]=event["status"]
         incomplete=[step["id"] for step in data["steps"] if latest.get(step["id"]) not in {"completed","skipped"}]

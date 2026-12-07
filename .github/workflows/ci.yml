@@ -13,9 +13,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e ".[dev,extract]"
-      - run: pytest
+      - run: pytest tests
+      - run: pytest vendor/knowledge-compiler/tests
       - run: wbo --version
       - run: wbo init "$RUNNER_TEMP/wbo-smoke"
       - run: wbo validate -w "$RUNNER_TEMP/wbo-smoke"
       - run: wbo workflows validate -w "$RUNNER_TEMP/wbo-smoke"
-      - run: wbo lint -w "$RUNNER_TEMP/wbo-smoke"
+      - run: wbo lint -w "$RUNNER_TEMP/wbo-smoke" --strict
