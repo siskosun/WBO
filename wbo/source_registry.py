@@ -73,7 +73,7 @@ def identify(workspace,original,registry,version_of=None):
     return "src-"+digest[:32],digest,original.name,None
 
 def _small_text(path):
-    if path.suffix.lower() not in {".md",".txt",".csv"} or not path.is_file() or path.stat().st_size>32768:
+    if path.suffix.lower() not in {".md",".txt",".csv"} or not path.is_file() or path.stat().st_size>8192:
         return None
     try:
         text=path.read_text(encoding="utf-8-sig")
