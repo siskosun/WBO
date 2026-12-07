@@ -7,7 +7,7 @@ from .ingest import ingest_source,ingest_pending
 from .source_registry import load_registry
 from .review import list_reviews,resolve_review
 from .notes import create_note
-from .kc import run as run_kc,script_path,correct_workspace
+from .kc import run as run_kc,script_path,correct_workspace,lint_workspace
 from .manifest import scan_sources
 from .runs import approve_step,finish_run,list_runs,record_step,start_run,show_run
 from .search import search_workspace
@@ -110,10 +110,7 @@ def main(argv=None):
             script_path("query")
             return run_kc("query",command)
         if args.command=="lint":
-            command=[str(workspace),"--json"]
-            if args.strict:command.append("--strict")
-            if args.strict_drift:command.append("--strict-drift")
-            return run_kc("lint",command)
+            return lint_workspace(workspace,args.strict,args.strict_drift)
         if args.command=="correct":
             code,payload=correct_workspace(workspace,args.fact,args.stale,args.target,args.replacement,args.apply)
             _emit(payload);return code
