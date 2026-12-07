@@ -1,26 +1,38 @@
+from __future__ import annotations
 import json
-from pathlib import Path
+from collections import defaultdict
 from datetime import datetime,timezone
+from pathlib import Path
 from .util import sha256_file,write_json
-def scan(w):
- mf=w/"manifests/sources.json";old={}
- if mf.exists():old={x["path"]:x for x in json.loads(mf.read_text()).get("items",[])}
- items=[];removed=[]
- for root in (w/"inbox",w/"materials"):
-  for p in sorted(root.rglob("*")):
-   rel=p.relative_to(w).as_posix()
-   if p.is_symlink() or not p.is_file() or any(x.startswith(".") or x in (".git",".wbo") for x in p.relative_to(w).parts):continue
-   h=sha256_file(p);prev=old.get(rel);state="unchanged" if prev and prev["sha256"]==h else "modified" if prev else "new"
-   items.append({"path":rel,"sha256":h,"size":p.stat().st_size,"state":state})
- current={x["path"] for x in items};removed=[{"path":k,"sha256":v["sha256"],"state":"removed"} for k,v in old.items() if k not in current]
- byhash={}
- for x in items:byhash.setdefault(x["sha256"],[]).append(x["path"])
- for x in items:
-  dup=[p for p in byhash[x["sha256"]] if p!=x["path"]]
-  if dup:x["duplicates"]=dup
- now=datetime.now(timezone.utc).isoformat();result={"schema_version":1,"scanned_at":now,"items":items,"removed":removed,"summary":{"files":len(items),"new":sum(x["state"]=="new" for x in items),"modified":sum(x["state"]=="modified" for x in items),"unchanged":sum(x["state"]=="unchanged" for x in items),"removed":len(removed)}}
- write_json(mf,result)
- with (w/"manifests/source-history.jsonl").open("a",encoding="utf-8") as f:
-  for x in items+removed:
-   if x["state"]!="unchanged":f.write(json.dumps({"at":now,**x},ensure_ascii=False)+"\n")
- return result
+
+def scan_sources(workspace:Path,max_file_mb:int=100)->dict:
+    manifest_path=workspace/"manifests"/"sources.json";previous={}
+    if manifest_path.exists():
+        previous={item["path"]:item for item in json.loads(manifest_path.read_text(encoding="utf-8")).get("items",[])}
+    records=[];skipped=[];hashes=defaultdict(list);max_bytes=max_file_mb*1024*1024
+    for root in (workspace/"inbox",workspace/"materials"):
+        if not root.exists():continue
+        for path in sorted(root.rglob("*")):
+            relative=path.relative_to(workspace)
+            if path.is_symlink() or not path.is_file() or any(part.startswith(".") or part in {".git",".wbo"} for part in relative.parts):continue
+            size=path.stat().st_size
+            if size>max_bytes:
+                skipped.append({"path":relative.as_posix(),"reason":"file_too_large","size_bytes":size});continue
+            digest=sha256_file(path);old=previous.get(relative.as_posix())
+            state="unchanged" if old and old.get("sha256")==digest else ("modified" if old else "new")
+            record={"path":relative.as_posix(),"name":path.name,"extension":path.suffix.lower(),"size_bytes":size,"modified_at":datetime.fromtimestamp(path.stat().st_mtime,timezone.utc).isoformat(),"sha256":digest,"state":state}
+            records.append(record);hashes[digest].append(record["path"])
+    current={item["path"] for item in records}
+    removed=[{"path":name,"sha256":item.get("sha256"),"state":"removed"} for name,item in previous.items() if name not in current]
+    for item in records:
+        duplicates=[name for name in hashes[item["sha256"]] if name!=item["path"]]
+        if duplicates:item["duplicate_paths"]=duplicates
+    now=datetime.now(timezone.utc).isoformat()
+    summary={"files":len(records),"new":sum(x["state"]=="new" for x in records),"modified":sum(x["state"]=="modified" for x in records),"unchanged":sum(x["state"]=="unchanged" for x in records),"duplicates":sum("duplicate_paths" in x for x in records),"skipped":len(skipped),"removed":len(removed)}
+    payload={"schema_version":1,"scanned_at":now,"items":records,"skipped":skipped,"removed":removed,"summary":summary}
+    write_json(manifest_path,payload)
+    history=workspace/"manifests"/"source-history.jsonl";history.parent.mkdir(parents=True,exist_ok=True)
+    with history.open("a",encoding="utf-8") as handle:
+        for item in records+removed:
+            if item["state"]!="unchanged":handle.write(json.dumps({"recorded_at":now,**item},ensure_ascii=False)+"\n")
+    return payload

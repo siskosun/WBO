@@ -1,14 +1,24 @@
 [build-system]
-requires=["setuptools>=61"]
-build-backend="setuptools.build_meta"
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
 [project]
-name="wanba-business-os"
-version="0.1.0"
-requires-python=">=3.10"
-dependencies=["PyYAML>=6.0"]
+name = "wanba-business-os"
+version = "0.2.0"
+description = "A local-first, skill-based workspace for durable knowledge, Skills, and Workflows."
+requires-python = ">=3.10"
+dependencies = ["PyYAML>=6.0"]
+
 [project.optional-dependencies]
-dev=["pytest>=8.0.0"]
+extract = ["pypdf>=4.0.0,<8.0.0", "python-pptx>=0.6.21,<2.0.0", "python-docx>=1.0.0,<2.0.0", "openpyxl>=3.1.0,<4.0.0"]
+dev = ["pytest>=8.0.0"]
+
 [project.scripts]
-wbo="wbo.cli:main"
+wbo = "wbo.cli:main"
+
 [tool.setuptools]
-packages=["wbo"]
+packages = ["wbo"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
