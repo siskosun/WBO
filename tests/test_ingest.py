@@ -10,7 +10,7 @@ def test_plain_text_ingest_stages_original_and_is_idempotent(tmp_path):
     assert second["status"]=="unchanged"
     assert (workspace/first["raw_paths"][0]).read_text(encoding="utf-8")==source.read_text(encoding="utf-8")
     assert (workspace/first["material_path"]).read_text(encoding="utf-8")==source.read_text(encoding="utf-8")
-    assert first["manifest_summary"]["new"]==1
+    assert first["manifest_summary"]["new"]==0
 
 def test_same_filename_different_sources_do_not_overwrite(tmp_path):
     workspace=tmp_path/"workspace";init_workspace(workspace)

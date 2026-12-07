@@ -49,7 +49,7 @@ def test_fast_validate_uses_stat_cache_but_deep_validate_checks_hash(tmp_path):
     assert validate_workspace(workspace)["ok"]
     raw=workspace/receipt["raw_paths"][0]
     stat=raw.stat()
-    raw.write_text("tampered",encoding="utf-8")
+    raw.write_text("tampered!",encoding="utf-8")
     os.utime(raw,ns=(stat.st_atime_ns,stat.st_mtime_ns))
     assert validate_workspace(workspace)["ok"]
     assert not validate_workspace(workspace,deep=True)["ok"]
