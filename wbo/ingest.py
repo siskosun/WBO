@@ -15,9 +15,10 @@ from .kc import script_path
 from .manifest import scan_sources
 from .source_registry import find_source,find_version,identify,load_registry,registry_path,save_registry,verify_version,possible_source_matches
 from .util import file_lock,safe_path,sha256_file
+from .resources import KNOWLEDGE_COMPILER_COMMIT
 
 SUPPORTED={".pdf",".pptx",".docx",".xlsx",".csv",".md",".txt"}
-KC_PIN="8d6e9e017b32199af958a52e3604a53d220b49c2"
+KC_PIN=KNOWLEDGE_COMPILER_COMMIT
 
 def _now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()

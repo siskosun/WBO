@@ -18,7 +18,7 @@ wbo status -w ~/Wanba-Workspace
 wbo validate -w ~/Wanba-Workspace
 ```
 
-If submodules were not initialized: `git submodule update --init --recursive`.
+If submodules were not initialized: `git submodule update --init --recursive`. This clone-and-editable workflow is intended for development. For end-user installation, build a wheel from a recursive checkout with `python -m pip wheel . --no-deps -w dist`, then install the wheel with pipx or uv tool. The wheel bundles Skills, templates, examples and the pinned Knowledge Compiler scripts; end users do not need Git or a submodule.
 
 ## For AI Agents
 

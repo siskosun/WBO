@@ -1,0 +1,7 @@
+include wbo/upstream.json
+recursive-include wbo *.py
+recursive-include skills *
+recursive-include templates *
+recursive-include examples *.yaml
+recursive-include vendor/knowledge-compiler/scripts *
+include vendor/knowledge-compiler/LICENSE

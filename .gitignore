@@ -18,3 +18,7 @@ logs/
 *.docx
 *.pptx
 *.pdf
+
+build/
+dist/
+*.egg-info/

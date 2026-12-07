@@ -10,12 +10,13 @@ import uuid
 from pathlib import Path
 
 from .util import atomic_write_text,file_lock,safe_path,sha256_file
+from .resources import resource_path
 
 SCRIPTS={"query":"vault_query.py","lint":"vault_lint.py","correct":"vault_correct.py","extract":"extract_source.py"}
 
 def script_path(command):
     if command not in SCRIPTS:raise ValueError(f"Unsupported Knowledge Compiler command: {command}")
-    path=Path(__file__).resolve().parents[1]/"vendor"/"knowledge-compiler"/"scripts"/SCRIPTS[command]
+    path=resource_path("vendor/knowledge-compiler/scripts/"+SCRIPTS[command])
     if not path.is_file():raise FileNotFoundError("Knowledge Compiler submodule missing; run git submodule update --init --recursive")
     return path
 
