@@ -21,6 +21,15 @@ def _workspace_source(workspace,source):
     if not candidate.is_relative_to(workspace.resolve()):raise ValueError("Source must be inside the WBO workspace.")
     if not candidate.is_file():raise FileNotFoundError(f"Source file not found: {source}")
     return candidate
+def _append_index_entry(path,heading,entry):
+    if not path.exists():atomic_write_text(path,heading+"\n\n")
+    existing=path.read_text(encoding="utf-8")
+    if entry in existing:return
+    if heading in existing:
+        updated=existing.rstrip()+"\n"+entry
+    else:
+        updated=existing.rstrip()+"\n\n"+heading+"\n\n"+entry
+    atomic_write_text(path,updated)
 def create_note(workspace,title,note_type="concept",source=None,description=None,tags=None):
     if note_type not in NOTE_TYPES:raise ValueError(f"Unsupported note type: {note_type}")
     title=title.strip()
@@ -40,11 +49,10 @@ def create_note(workspace,title,note_type="concept",source=None,description=None
     heading=title.replace("#","\\#")
     body=f"---\n{frontmatter}\n---\n\n# {heading}\n\n## Summary\n\n## Facts\n\n## Calculations\n\n## Inferences\n\n## Unknowns and limitations\n\n## Related assets\n{provenance}"
     atomic_write_text(target,body)
-    index=folder/"index.md"
-    if not index.exists():atomic_write_text(index,f"# {category.title()}\n\n")
-    existing=index.read_text(encoding="utf-8")
-    encoded=quote(filename,safe="-_.")
-    safe_title=title.replace("[","\\[").replace("]","\\]")
-    entry=f"- [{safe_title}]({encoded}): Draft note.\n"
-    if entry not in existing:atomic_write_text(index,existing.rstrip()+"\n\n"+entry)
-    return {"status":"created","path":target.relative_to(workspace).as_posix(),"index":index.relative_to(workspace).as_posix(),"type":note_type,"source_sha256":digest}
+    encoded=quote(filename,safe="-_.");safe_title=title.replace("[","\\[").replace("]","\\]")
+    category_index=folder/"index.md"
+    _append_index_entry(category_index,f"# {category.title()}",f"- [{safe_title}]({encoded}): Draft note.\n")
+    root_index=workspace/"index.md"
+    root_link=quote(f"wiki/{category}/{filename}",safe="/-_.")
+    _append_index_entry(root_index,"## Knowledge Notes",f"- [{safe_title}]({root_link})\n")
+    return {"status":"created","path":target.relative_to(workspace).as_posix(),"index":category_index.relative_to(workspace).as_posix(),"root_index":"index.md","type":note_type,"source_sha256":digest}
