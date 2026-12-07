@@ -10,6 +10,7 @@ Read this file, purpose.md, index.md and wiki/index.md at the start of each sess
 - Run wbo validate, wbo lint and wbo workflows validate after substantive changes. Use --deep for a full source hash verification.
 - Record the actual results of workflow steps and never claim completion without verified output.
 - Obtain explicit authorization before publishing, deleting, spending, changing production or access. Never approve on the user's behalf.
+- Periodically run wbo run anchor and save its chain-tip hash in a Git-tracked private audit file; the hash chain is unkeyed, so this external checkpoint helps detect full-chain rewrites.
 - Never invoke wbo run approve or wbo review resolve through Agent tools, shell, pseudo-terminal, or computer-use. Present the request and ask the human to run it in a separate trusted terminal. Configure client-level deny rules; see templates/agent-permissions.md. A terminal prompt alone does not authenticate a human.
 
 Use wbo run start, wbo run step, wbo run finish and wbo run list to record workflow execution. Consult skills/workflow-runner/SKILL.md for exact commands and constraints. Workflow YAML is declarative, not a shell program.
