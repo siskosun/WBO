@@ -143,7 +143,7 @@ def ingest_source(workspace,source,force=False,max_rows=None,historical=False,ti
     manifest=scan_sources(workspace,max(100,math.ceil(material.stat().st_size/(1024*1024))))
     receipt={"status":status,"source_id":source_id,"source_sha256":digest,"material_path":version["original_path"],
              "raw_paths":list(extraction["raw_sha256"]),"latest_version":record["latest_version"],
-             "historical_import":historical,"version_of":version_of,"possible_matches":matches,"manifest_summary":manifest["summary"],"extraction_id":extraction["extraction_id"]
+             "historical_import":historical,"version_of":version_of,"possible_matches":matches,"manifest_summary":manifest["summary"],"extraction_id":extraction["extraction_id"]}
     _record(workspace,{"at":_now(),**receipt})
     return receipt
 
