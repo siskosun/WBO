@@ -28,7 +28,7 @@ def main(wheel_directory):
         if missing:raise SystemExit("Wheel is missing required resources: "+", ".join(missing))
     with tempfile.TemporaryDirectory(prefix="wbo-wheel-") as temp:
         root=Path(temp);target=root/"site";target.mkdir()
-        subprocess.run([sys.executable,"-m","pip","install","--no-deps","--target",str(target),str(wheel)],check=True)
+        subprocess.run([sys.executable,"-m","pip","install","--target",str(target),str(wheel)],check=True)
         workspace=root/"workspace";env=os.environ.copy();env["PYTHONPATH"]=str(target)
         subprocess.run([sys.executable,"-m","wbo","init",str(workspace)],cwd=root,env=env,check=True)
         assert (workspace/"AGENTS.md").is_file()
