@@ -1,0 +1,21 @@
+id: campaign-planning
+name: Campaign planning
+version: 1.0.0
+description: Draft and review a campaign; does not publish externally.
+inputs:
+  - id: goal
+    type: text
+    required: true
+steps:
+  - id: context
+    type: agent_task
+    instruction: Search approved historical material and list constraints and unknowns.
+  - id: draft
+    type: agent_task
+    instruction: Draft mechanics, audience, timing, budget assumptions, risks, and success metrics.
+  - id: review
+    type: user_approval
+    prompt: Approve the plan. Do not publish it.
+  - id: save
+    type: output
+    path: outputs/campaign-plan.md
