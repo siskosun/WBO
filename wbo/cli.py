@@ -9,6 +9,7 @@ from .runs import finish_run,list_runs,record_step,start_run
 from .search import search_workspace
 from .validate import validate_workspace
 from .workflow import list_workflows
+from .util import sha256_file
 from .workspace import builtin_skills,init_workspace,resolve_workspace
 
 def _parser():
@@ -27,6 +28,7 @@ def _parser():
     item=commands.add_parser("correct");item.add_argument("fact");item.add_argument("-w","--workspace");item.add_argument("--stale");item.add_argument("--target");item.add_argument("--replacement");item.add_argument("--apply",action="store_true")
     skills=commands.add_parser("skills");ss=skills.add_subparsers(dest="skills_command",required=True)
     item=ss.add_parser("list");item.add_argument("-w","--workspace")
+    item=ss.add_parser("check");item.add_argument("-w","--workspace")
     item=ss.add_parser("export");item.add_argument("destination");item.add_argument("-w","--workspace");item.add_argument("--name")
     workflows=commands.add_parser("workflows");ws=workflows.add_subparsers(dest="workflows_command",required=True)
     item=ws.add_parser("list");item.add_argument("-w","--workspace")
@@ -49,6 +51,22 @@ def _export_skills(source,destination,name=None):
         if target.exists():raise FileExistsError(f"Refusing to overwrite existing Skill: {target}")
         shutil.copytree(folder,target);copied.append(folder.name)
     return {"destination":str(destination.resolve()),"copied":copied}
+
+def _compare_skills(builtin,installed):
+    result=[]
+    builtin_names={p.name for p in builtin.iterdir() if p.is_dir() and (p/"SKILL.md").is_file()}
+    installed_names={p.name for p in installed.iterdir() if p.is_dir() and (p/"SKILL.md").is_file()}
+    for name in sorted(builtin_names|installed_names):
+        source=builtin/name;target=installed/name
+        if not source.exists():
+            result.append({"name":name,"status":"local_only"});continue
+        if not target.exists():
+            result.append({"name":name,"status":"missing"});continue
+        def hashes(root):
+            return {p.relative_to(root).as_posix():sha256_file(p) for p in root.rglob("*") if p.is_file() and not p.is_symlink()}
+        a=hashes(source);b=hashes(target);changed=sorted(path for path in set(a)|set(b) if a.get(path)!=b.get(path))
+        result.append({"name":name,"status":"current" if not changed else "modified","changed_files":changed})
+    return {"skills":result,"summary":{"current":sum(x["status"]=="current" for x in result),"modified":sum(x["status"]=="modified" for x in result),"missing":sum(x["status"]=="missing" for x in result),"local_only":sum(x["status"]=="local_only" for x in result)}}
 
 def main(argv=None):
     args=_parser().parse_args(argv)
@@ -86,6 +104,8 @@ def main(argv=None):
         if args.command=="skills":
             if args.skills_command=="list":
                 _emit([{"name":p.parent.name,"path":p.parent.relative_to(workspace).as_posix()} for p in sorted((workspace/"skills").glob("*/SKILL.md"))]);return 0
+            if args.skills_command=="check":
+                _emit(_compare_skills(builtin_skills(),workspace/"skills"));return 0
             _emit(_export_skills(workspace/"skills",Path(args.destination).expanduser(),args.name));return 0
         if args.command=="workflows":
             items=list_workflows(workspace)
