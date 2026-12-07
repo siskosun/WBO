@@ -20,6 +20,25 @@ wbo validate -w ~/Wanba-Workspace
 
 If submodules were not initialized: `git submodule update --init --recursive`.
 
+## For AI Agents
+
+When the user shares this repository link and asks to use or install WBO, follow these five steps. If shell or filesystem access is unavailable, report that local installation was not performed.
+
+1. **Read and clone.** Read root AGENTS.md. Clone with `git clone --recurse-submodules https://github.com/siskosun/WBO.git`; initialize missing submodules with `git submodule update --init --recursive`. Install from the checkout using `python -m pip install -e ".[dev,extract]"`.
+2. **Initialize a separate workspace.** Run `wbo init "<private-workspace>"`. Reuse an existing workspace when appropriate. The command creates AGENTS.md, the wiki, Skills, Workflows and templates without overwriting user files. Never put company data in the public checkout.
+3. **Bind the workspace.** Use `export WBO_WORKSPACE="/absolute/path/to/workspace"` on macOS/Linux or `$env:WBO_WORKSPACE = "C:\\path\\to\\workspace"` in PowerShell. Alternatively pass `-w "<workspace>"` to each command. Read generated AGENTS.md, purpose.md and index.md.
+4. **Discover and export Skills.** Run `wbo skills targets` and `wbo skills export --auto --sync` for a preview. Review destination and diff; select one target with WBO_SKILLS_DIR if multiple are found. Apply using `wbo skills export --auto --sync --apply`. An explicit destination is also supported. Some clients require reload or manual instruction loading; AGENTS.md is persistent context, not restoration of chat history.
+5. **Verify and begin work.** Run `wbo status`, `wbo validate`, and `wbo workflows validate`. Use existing source-linked knowledge, Skills and Workflows before creating duplicates. Report actual results.
+
+### Workflow commands
+
+```text
+wbo run start <workflow.yaml> [--input-ref PATH] [-w WORKSPACE]
+wbo run step <run_id> <step_id> --status started|completed|failed|skipped [--summary TEXT] [--output-ref PATH] [-w WORKSPACE]
+wbo run finish <run_id> --status completed|failed|cancelled [--summary TEXT] [-w WORKSPACE]
+wbo run list [-w WORKSPACE]
+```
+
 ## Main commands
 
 ```bash
@@ -37,7 +56,8 @@ wbo skills list -w <workspace>
 wbo skills check -w <workspace>
 wbo skills update material-ingest -w <workspace>
 wbo skills update material-ingest --apply -w <workspace>
-wbo skills export <agent-skill-directory> -w <workspace>
+wbo skills targets
+wbo skills export <agent-skill-directory> -w <workspace> [--sync] [--apply]
 wbo workflows list -w <workspace>
 wbo workflows validate -w <workspace>
 wbo run start <workflow.yaml> -w <workspace>

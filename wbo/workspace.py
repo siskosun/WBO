@@ -30,6 +30,7 @@ description: Entry point for this local knowledge workspace.
 
 # Workspace Index
 
+- [Agent instructions](AGENTS.md)
 - [Purpose](purpose.md)
 - [Knowledge Wiki](wiki/index.md)
 - [Audit Log](log.md)
@@ -66,7 +67,10 @@ def _ensure_gitignore(root):
             handle.write("# WBO local/private workspace data\n"+"\n".join(missing)+"\n")
     return missing
 def init_workspace(path,name=None,install_skills=True):
-    root=path.expanduser().resolve();root.mkdir(parents=True,exist_ok=True);created=[];installed=[];installed_workflows=[];installed_templates=[]
+    root=path.expanduser().resolve()
+    if root.is_relative_to(_repo_root().resolve()) and (_repo_root()/".git").exists():
+        raise ValueError("Create the workspace outside the WBO source checkout.")
+    root.mkdir(parents=True,exist_ok=True);created=[];installed=[];installed_workflows=[];installed_templates=[]
     for rel in DIRS:
         target=root/rel
         if not target.exists():target.mkdir(parents=True,exist_ok=True);created.append(rel+"/")
@@ -74,6 +78,11 @@ def init_workspace(path,name=None,install_skills=True):
         target=root/rel
         if not target.exists():
             target.parent.mkdir(parents=True,exist_ok=True);target.write_text(content,encoding="utf-8");created.append(rel)
+    agents=root/"AGENTS.md"
+    if agents.is_symlink():raise ValueError("Workspace AGENTS.md must not be a symbolic link.")
+    if not agents.exists():
+        shutil.copy2(_repo_root()/"templates"/"AGENTS.md",agents)
+        created.append("AGENTS.md")
     config=root/".wbo"/"config.json"
     if not config.exists():
         write_json(config,{"schema_version":1,"workspace_name":name or root.name,"source_roots":["inbox","materials"]});created.append(".wbo/config.json")
