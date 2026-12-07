@@ -3,7 +3,9 @@ import argparse,json,shutil,sys
 from pathlib import Path
 from . import __version__
 from .assets import skill_update,detect_skill_targets,export_skills
-from .ingest import ingest_source
+from .ingest import ingest_source,ingest_pending
+from .source_registry import load_registry
+from .review import list_reviews,resolve_review
 from .notes import create_note
 from .kc import run as run_kc,script_path
 from .manifest import scan_sources
@@ -23,13 +25,16 @@ def _parser():
         commands.add_parser(name).add_argument("-w","--workspace")
     commands.choices["scan"].add_argument("--max-file-mb",type=int,default=100)
     commands.choices["validate"].add_argument("--check-secrets",action="store_true")
-    item=commands.add_parser("search");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--top",type=int,default=10)
-    item=commands.add_parser("ingest");item.add_argument("source");item.add_argument("-w","--workspace");item.add_argument("--force",action="store_true");item.add_argument("--max-rows",type=int)
+    item=commands.add_parser("search");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--top",type=int,default=10);item.add_argument("--scope",choices=("all","wiki","raw","skills","workflows","templates","outputs"),default="all")
+    item=commands.add_parser("ingest");item.add_argument("source",nargs="?");item.add_argument("-w","--workspace");item.add_argument("--force",action="store_true");item.add_argument("--max-rows",type=int);item.add_argument("--pending",action="store_true");item.add_argument("--historical",action="store_true");item.add_argument("--timeout",type=int,default=300)
     item=commands.add_parser("query");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--limit",type=int,default=10);item.add_argument("--include-raw",action="store_true")
     item=commands.add_parser("lint");item.add_argument("-w","--workspace");item.add_argument("--strict",action="store_true");item.add_argument("--strict-drift",action="store_true")
     item=commands.add_parser("correct");item.add_argument("fact");item.add_argument("-w","--workspace");item.add_argument("--stale");item.add_argument("--target");item.add_argument("--replacement");item.add_argument("--apply",action="store_true")
     note=commands.add_parser("note");ns=note.add_subparsers(dest="note_command",required=True)
-    item=ns.add_parser("new");item.add_argument("title");item.add_argument("-w","--workspace");item.add_argument("--type",dest="note_type",choices=("source-summary","entity","concept","pattern","method","decision","synthesis"),default="concept");item.add_argument("--source");item.add_argument("--description");item.add_argument("--tag",action="append",default=[])
+    item=ns.add_parser("new");item.add_argument("title");item.add_argument("-w","--workspace");item.add_argument("--type",dest="note_type",choices=("source-summary","entity","concept","pattern","method","decision","synthesis"),default="concept");item.add_argument("--source",action="append");item.add_argument("--description");item.add_argument("--tag",action="append",default=[])
+    review=commands.add_parser("review");rv=review.add_subparsers(dest="review_command",required=True)
+    item=rv.add_parser("list");item.add_argument("-w","--workspace")
+    item=rv.add_parser("resolve");item.add_argument("note");item.add_argument("--source-id",required=True);item.add_argument("--disposition",choices=("historical","revised"),required=True);item.add_argument("--actor",required=True);item.add_argument("-w","--workspace")
     skills=commands.add_parser("skills");ss=skills.add_subparsers(dest="skills_command",required=True)
     item=ss.add_parser("list");item.add_argument("-w","--workspace")
     item=ss.add_parser("check");item.add_argument("-w","--workspace")
@@ -86,14 +91,19 @@ def main(argv=None):
         if args.command=="status":
             manifest=workspace/"manifests"/"sources.json"
             summary=json.loads(manifest.read_text(encoding="utf-8")).get("summary") if manifest.exists() else None
-            _emit({"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file()),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file()),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":len(list((workspace/"workflows").glob("*.yaml")))+len(list((workspace/"workflows").glob("*.yml"))),"source_manifest":summary});return 0
+            _emit({"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file()),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file()),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":len(list((workspace/"workflows").glob("*.yaml")))+len(list((workspace/"workflows").glob("*.yml"))),"source_manifest":summary,"source_registry":{"sources":len(load_registry(workspace)["sources"]),"versions":sum(len(s["versions"]) for s in load_registry(workspace)["sources"])},"source_reviews":list_reviews(workspace)["summary"]});return 0
         if args.command=="scan":
             if args.max_file_mb<1:raise ValueError("--max-file-mb must be positive")
             _emit(scan_sources(workspace,args.max_file_mb));return 0
-        if args.command=="ingest":_emit(ingest_source(workspace,args.source,args.force,args.max_rows));return 0
+        if args.command=="ingest":
+            if bool(args.source)==bool(args.pending):raise ValueError("Provide one source file or --pending")
+            result=ingest_pending(workspace,args.force,args.max_rows,args.historical,args.timeout) if args.pending else ingest_source(workspace,args.source,args.force,args.max_rows,args.historical,args.timeout)
+            _emit(result);return 0
+        if args.command=="review":
+            _emit(list_reviews(workspace) if args.review_command=="list" else resolve_review(workspace,args.note,args.source_id,args.disposition,args.actor));return 0
         if args.command=="note":
             _emit(create_note(workspace,args.title,args.note_type,args.source,args.description,args.tag));return 0
-        if args.command=="search":_emit(search_workspace(workspace,args.query,args.top));return 0
+        if args.command=="search":_emit(search_workspace(workspace,args.query,args.top,args.scope));return 0
         if args.command=="query":
             command=[args.query,"--vault",str(workspace),"--limit",str(args.limit),"--json"]
             if args.include_raw:command.append("--include-raw")
