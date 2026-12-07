@@ -10,6 +10,8 @@ Use `wbo note new <title> --type <type> --source <workspace-relative-path>` to c
 
 Each Skill is a folder containing SKILL.md, optional scripts/, references/, and assets/. The folder name must match the Skill name. Skills explain how to perform a class of work.
 
+Source identity defaults to the original path. When a renamed or moved file belongs to an existing source, use `wbo ingest <file> --version-of <source_id>`; possible filename/content matches are warnings only and are never auto-merged.
+
 Use `wbo skills check` to detect differences from built-in Skills. `wbo skills update <name>` previews a diff; `--apply` replaces the local Skill after creating a backup under .wbo/backups/.
 
 ## Workflows

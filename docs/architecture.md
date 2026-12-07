@@ -16,4 +16,4 @@ The WBO CLI provides deterministic hashing, source staging and extraction, knowl
 
 The AI client performs semantic compilation and interprets Workflow steps. WBO does not automatically generate factual conclusions or execute arbitrary YAML commands.
 
-No server, database service, web UI, multi-user RBAC, or Agent runtime is included. Department-specific connectors remain external and can be invoked by Skills through the user's existing authorized tools.
+No server, database service, web UI, multi-user RBAC, or Agent runtime is included. Wheels bundle the Skills, Workflows, templates and pinned Knowledge Compiler scripts so end users do not need a source checkout or Git submodule. Department-specific connectors remain external and can be invoked by Skills through the user's existing authorized tools.

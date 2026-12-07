@@ -4,6 +4,26 @@ on:
   pull_request:
 jobs:
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.10", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -e ".[dev,extract]"
+      - run: pytest tests
+      - run: pytest vendor/knowledge-compiler/tests
+      - run: python -m wbo --version
+      - run: python scripts/ci_smoke.py
+
+  wheel:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -12,28 +32,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install -e ".[dev,extract]"
-      - run: pytest tests
-      - run: pytest vendor/knowledge-compiler/tests
-      - run: wbo --version
-      - run: wbo init "$RUNNER_TEMP/wbo-smoke"
-      - name: Verify native Agent bootstrap
-        run: |
-          export WBO_WORKSPACE="$RUNNER_TEMP/wbo-smoke"
-          export WBO_SKILLS_DIR="$RUNNER_TEMP/agent-skills"
-          test -s "$WBO_WORKSPACE/AGENTS.md"
-          wbo status
-          wbo review list
-          wbo skills targets
-          wbo skills export --auto --sync
-          test ! -e "$WBO_SKILLS_DIR/workflow-runner/SKILL.md"
-          wbo skills export --auto --sync --apply
-          test -s "$WBO_SKILLS_DIR/workflow-runner/SKILL.md"
-      - run: printf '# CI source\nA source fixture.\n' > "$RUNNER_TEMP/wbo-smoke/materials/source.md"
-      - run: wbo ingest "$RUNNER_TEMP/wbo-smoke/materials/source.md" -w "$RUNNER_TEMP/wbo-smoke"
-      - run: wbo note new "CI source summary" --type source-summary --source materials/source.md -w "$RUNNER_TEMP/wbo-smoke"
-      - run: wbo skills check -w "$RUNNER_TEMP/wbo-smoke"
-      - run: wbo skills update material-ingest -w "$RUNNER_TEMP/wbo-smoke"
-      - run: wbo validate -w "$RUNNER_TEMP/wbo-smoke"
-      - run: wbo workflows validate -w "$RUNNER_TEMP/wbo-smoke"
-      - run: wbo lint -w "$RUNNER_TEMP/wbo-smoke" --strict
+      - run: python -m pip wheel . --no-deps -w "$RUNNER_TEMP/wheels"
+      - run: python scripts/verify_wheel.py "$RUNNER_TEMP/wheels"
