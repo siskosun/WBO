@@ -68,3 +68,11 @@ def test_same_filename_warns_without_auto_merging(tmp_path):
     first=ingest_source(workspace,a);second=ingest_source(workspace,b)
     assert first["source_id"]!=second["source_id"]
     assert any("same_filename" in x["match_reasons"] for x in second["possible_matches"])
+
+def test_similar_text_candidates_are_suggested_but_not_merged(tmp_path):
+    workspace=tmp_path/"workspace";init_workspace(workspace)
+    a=tmp_path/"plan-a.md";a.write_text("# Campaign plan\n\nThe team will launch a spring campaign for existing users. The budget is 100 units and the review date is May 20.\n",encoding="utf-8")
+    b=tmp_path/"renamed-plan-b.md";b.write_text("# Campaign plan\n\nThe team will launch a spring campaign for existing users. The budget is 110 units and the review date is May 20.\n",encoding="utf-8")
+    first=ingest_source(workspace,a);second=ingest_source(workspace,b)
+    assert first["source_id"]!=second["source_id"]
+    assert any("similar_text_90pct" in item["match_reasons"] for item in second["possible_matches"])

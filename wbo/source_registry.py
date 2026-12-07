@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import difflib
+import re
 import json
 import os
 import re
@@ -70,18 +72,38 @@ def identify(workspace,original,registry,version_of=None):
     digest=hashlib.sha256(identity.encode("utf-8")).hexdigest()
     return "src-"+digest[:32],digest,original.name,None
 
-def possible_source_matches(registry,source_id,digest,filename):
-    filename=Path(filename).name.casefold()
+def _small_text(path):
+    if path.suffix.lower() not in {".md",".txt",".csv"} or not path.is_file() or path.stat().st_size>32768:
+        return None
+    try:
+        text=path.read_text(encoding="utf-8-sig")
+    except (UnicodeError,OSError):
+        return None
+    text=re.sub(r"\\s+"," ",text).casefold().strip()
+    return text if len(text)>=50 else None
+
+def possible_source_matches(workspace,registry,source_id,digest,original):
+    filename=Path(original).name.casefold()
+    incoming=_small_text(Path(original))
     matches=[]
     for source in registry["sources"]:
         if source["source_id"]==source_id:
             continue
         reasons=[]
-        if any(v.get("sha256")==digest for v in source.get("versions",[])):
+        versions=source.get("versions",[])
+        if any(v.get("sha256")==digest for v in versions):
             reasons.append("same_sha256")
-        names=[source.get("display_name","")]+[Path(p).name for p in source.get("observed_paths",[])]
+        names=[source.get("display_name","")]+[Path(p.split(":",1)[-1]).name for p in source.get("observed_paths",[])]
         if any(str(name).casefold()==filename for name in names if name):
             reasons.append("same_filename")
+        if incoming and not reasons:
+            latest=next((v for v in versions if v.get("sha256")==source.get("latest_version")),None)
+            if latest:
+                try:archived=safe_path(workspace,latest["original_path"])
+                except ValueError:archived=None
+                existing=_small_text(archived) if archived else None
+                if existing and difflib.SequenceMatcher(None,incoming,existing).ratio()>=0.90:
+                    reasons.append("similar_text_90pct")
         if reasons:
             matches.append({"source_id":source["source_id"],"display_name":source.get("display_name",""),
                             "latest_version":source.get("latest_version"),"match_reasons":reasons,

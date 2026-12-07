@@ -139,7 +139,7 @@ def ingest_source(workspace,source,force=False,max_rows=None,historical=False,ti
         if observed not in version["observed_paths"]:version["observed_paths"].append(observed)
         # Reimporting a registered old version never rewinds the latest pointer.
         if is_new and not historical:record["latest_version"]=digest
-        matches=possible_source_matches(registry,source_id,digest,original.name)
+        matches=possible_source_matches(workspace,registry,source_id,digest,original)
         save_registry(workspace,registry)
     manifest=scan_sources(workspace,max(100,math.ceil(material.stat().st_size/(1024*1024))))
     receipt={"status":status,"source_id":source_id,"source_sha256":digest,"material_path":version["original_path"],
