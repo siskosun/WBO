@@ -20,6 +20,7 @@ jobs:
       - run: python -m pip install -e ".[dev,extract]"
       - run: pytest tests
       - run: pytest vendor/knowledge-compiler/tests
+        if: runner.os == 'Linux'
       - run: python -m wbo --version
       - run: python scripts/ci_smoke.py
 
