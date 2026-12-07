@@ -1,0 +1,2 @@
+# Workspace Format
+Knowledge: Markdown with YAML frontmatter including title, type, status, created, updated, sources. Record source/retrieval dates, scope, and limitations. Workflow YAML requires id, name, version, description, steps. Supported step types: agent_task, user_approval, local_script, tool_call, output. Script and output paths must stay inside the workspace. WBO validates definitions but does not execute arbitrary commands.
