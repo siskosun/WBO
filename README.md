@@ -61,13 +61,13 @@ Corrections preview by default. Only add --apply after reviewing the proposed di
 - `.wbo/`: local configuration, backups, and append-only workflow run events.
 - `manifests/`, `logs/`: local source inventory and ingestion receipts.
 
-WBO init installs six core Skills, two starter Skills, two example Workflows, and templates. It is additive and does not overwrite existing files. It adds ignore rules for local/private workspace data to the workspace .gitignore.
+WBO init installs six core Skills, three starter Skills, three example Workflows, and templates. It is additive and does not overwrite existing files. It adds ignore rules for local/private workspace data to the workspace .gitignore.
 
 ## Included Skills
 
 Core: workspace-manager, material-ingest, knowledge-query, work-distill, asset-maintenance, workflow-runner.
 
-Starter examples: campaign-planning, test-case-generation.
+Starter examples: campaign-planning, test-case-generation, resource-management.
 
 Export Skills into the discovery directory used by your AI client. The destination is configurable; WBO does not assume one client-specific path.
 

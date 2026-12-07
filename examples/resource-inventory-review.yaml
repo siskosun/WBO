@@ -1,0 +1,37 @@
+id: resource-inventory-review
+name: Resource inventory review
+version: 1.0.0
+description: Reconcile a resource inventory, identify capacity and allocation risks, and produce a reviewed proposal without changing live systems.
+inputs:
+  - id: inventory_source
+    type: path
+    required: true
+  - id: review_scope
+    type: text
+    required: true
+  - id: review_period
+    type: text
+    required: true
+steps:
+  - id: inspect-inventory
+    type: skill
+    name: material-ingest
+    task: Inspect the explicitly supplied inventory source, preserve its provenance, and extract its contents.
+  - id: retrieve-policies
+    type: skill
+    name: knowledge-query
+    task: Find the current resource definitions, ownership rules, capacity constraints, and prior decisions.
+  - id: reconcile-resources
+    type: skill
+    name: resource-management
+    task: Normalize resource IDs and units, reconcile conflicts, and calculate available capacity for the requested scope and period.
+  - id: review-options
+    type: agent_task
+    instruction: Compare allocation options, identify trade-offs and operational risks, and label assumptions and unknowns.
+  - id: human-review
+    type: user_approval
+    prompt: Review the proposed allocation changes. Do not update a live resource system.
+  - id: save-review
+    type: output
+    path: outputs/resource-inventory-review.md
+    format: markdown
