@@ -4,6 +4,7 @@ from pathlib import Path
 from .util import write_json
 
 DIRS=("inbox","materials","raw","wiki/sources","wiki/entities","wiki/concepts","wiki/patterns","wiki/methods","wiki/decisions","wiki/synthesis","skills","workflows","templates","outputs","manifests","logs")
+REQUIRED_IGNORES=("inbox/","materials/","raw/","outputs/","manifests/","logs/",".wbo/")
 DEFAULTS={
 "purpose.md":"""---
 title: WBO Workspace Purpose
@@ -39,21 +40,33 @@ description: Entry point for this local knowledge workspace.
 ".gitignore":"# Local-only source material and runtime state\ninbox/\nmaterials/\nraw/\noutputs/\nmanifests/\nlogs/\n.wbo/\n*.parquet\n*.csv\n*.xlsx\n*.xls\n*.docx\n*.pptx\n*.pdf\n.env\n.env.*\n"
 }
 LEGACY={"sources":"sources","entities":"entities","concepts":"concepts","patterns":"patterns","methods":"methods","decisions":"decisions","synthesis":"synthesis"}
-def builtin_skills():return Path(__file__).resolve().parents[1]/"skills"
+def _repo_root():return Path(__file__).resolve().parents[1]
+def builtin_skills():return _repo_root()/"skills"
+def _copy_tree_additive(source,target):
+    copied=[]
+    if not source.is_dir() or source.resolve()==target.resolve():return copied
+    target.mkdir(parents=True,exist_ok=True)
+    for item in source.rglob("*"):
+        if not item.is_file() or item.is_symlink():continue
+        dest=target/item.relative_to(source)
+        if not dest.exists():
+            dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(item,dest);copied.append(dest.as_posix())
+    return copied
 def _migrate_legacy(root):
     copied=[];legacy=root/"knowledge"
     if not legacy.is_dir():return copied
-    for old,new in LEGACY.items():
-        source=legacy/old;target=root/"wiki"/new
-        if not source.is_dir():continue
-        for path in source.rglob("*"):
-            if path.is_file() and not path.is_symlink():
-                dest=target/path.relative_to(source)
-                if not dest.exists():
-                    dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(path,dest);copied.append(dest.relative_to(root).as_posix())
-    return copied
+    for old,new in LEGACY.items():copied.extend(_copy_tree_additive(legacy/old,root/"wiki"/new))
+    return [Path(path).relative_to(root).as_posix() for path in copied]
+def _ensure_gitignore(root):
+    path=root/".gitignore";existing=path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    missing=[entry for entry in REQUIRED_IGNORES if entry not in existing]
+    if missing:
+        with path.open("a",encoding="utf-8") as handle:
+            if existing and existing[-1]!="":handle.write("\n")
+            handle.write("# WBO local/private workspace data\n"+"\n".join(missing)+"\n")
+    return missing
 def init_workspace(path,name=None,install_skills=True):
-    root=path.expanduser().resolve();root.mkdir(parents=True,exist_ok=True);created=[];installed=[]
+    root=path.expanduser().resolve();root.mkdir(parents=True,exist_ok=True);created=[];installed=[];installed_workflows=[];installed_templates=[]
     for rel in DIRS:
         target=root/rel
         if not target.exists():target.mkdir(parents=True,exist_ok=True);created.append(rel+"/")
@@ -64,13 +77,18 @@ def init_workspace(path,name=None,install_skills=True):
     config=root/".wbo"/"config.json"
     if not config.exists():
         write_json(config,{"schema_version":1,"workspace_name":name or root.name,"source_roots":["inbox","materials"]});created.append(".wbo/config.json")
-    migrated=_migrate_legacy(root)
+    ignore_added=_ensure_gitignore(root);migrated=_migrate_legacy(root)
     if install_skills:
         for source in sorted(builtin_skills().iterdir()):
             if source.is_dir() and (source/"SKILL.md").is_file():
                 target=root/"skills"/source.name
                 if not target.exists():shutil.copytree(source,target);installed.append(source.name)
-    return {"workspace":str(root),"created":created,"installed_skills":installed,"migrated_legacy_knowledge":migrated}
+        for source in sorted((_repo_root()/"examples").glob("*.yaml")):
+            target=root/"workflows"/source.name
+            if not target.exists():shutil.copy2(source,target);installed_workflows.append(source.name)
+        copied=_copy_tree_additive(_repo_root()/"templates",root/"templates")
+        installed_templates=[Path(item).relative_to(root).as_posix() for item in copied]
+    return {"workspace":str(root),"created":created,"installed_skills":installed,"installed_workflows":installed_workflows,"installed_templates":installed_templates,"migrated_legacy_knowledge":migrated,"gitignore_entries_added":ignore_added}
 def resolve_workspace(explicit=None):
     root=Path(explicit or os.environ.get("WBO_WORKSPACE") or Path.cwd()).expanduser().resolve()
     if not root.is_dir() or not (root/".wbo"/"config.json").is_file():raise ValueError(f"Not a WBO workspace: {root}. Run 'wbo init <path>' first.")

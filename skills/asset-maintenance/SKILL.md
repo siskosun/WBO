@@ -1,6 +1,18 @@
 ---
 name: asset-maintenance
-description: Review and maintain WBO knowledge notes, Skills, Workflows, and templates.
+description: Review and maintain WBO knowledge notes, Skills, Workflows, and templates; identify stale, duplicate, or conflicting assets.
+metadata:
+  version: "1.1.0"
 ---
 # Asset Maintenance
-Validate formats, inspect source-manifest changes, identify duplication, stale references, and real contradictions. Different windows or scopes are not automatically contradictions. Preserve originals and historical notes. Show a change plan and diff before substantive edits or commits. Never commit raw data, credentials, personal data, or restricted materials. Validation does not prove facts true.
+
+1. Run wbo scan and inspect source-manifest changes.
+2. Run wbo validate --check-secrets and wbo lint. Treat secret scan results as leads for manual review, not complete DLP.
+3. Review stale_after dates, broken links, duplicate assets, contradictory claims, and outdated references.
+4. Different observation windows, populations, or business scopes are not automatically contradictions.
+5. For every proposed change, record the current asset, evidence, proposed replacement, affected references, and preserved history.
+6. Use semantic versioning for Skills and Workflows: patch for corrections, minor for backward-compatible capabilities, major for changed behavior or compatibility.
+7. Show the Git diff. Never overwrite historical sources or silently promote unverified AI output.
+8. Obtain user confirmation before committing substantive changes.
+
+Git is the version history for curated knowledge, Skills, Workflows, and templates. Runtime logs, raw files, and private data remain outside Git.

@@ -1,0 +1,26 @@
+id: test-case-design
+name: Test case design
+version: 1.0.0
+description: Convert a product requirement into reviewed test cases. Does not execute tests in an external system.
+inputs:
+  - id: requirement
+    type: path
+    required: true
+steps:
+  - id: inspect-requirement
+    type: agent_task
+    instruction: Read the requirement and identify scope, acceptance criteria, dependencies, and unknowns.
+  - id: generate-cases
+    type: skill
+    name: test-case-generation
+    task: Generate positive, negative, boundary, permission, and regression test cases.
+  - id: review-coverage
+    type: agent_task
+    instruction: Check traceability from each acceptance criterion to one or more test cases and identify gaps.
+  - id: human-review
+    type: user_approval
+    prompt: Review the proposed test cases before importing them into a test management system.
+  - id: save-cases
+    type: output
+    path: outputs/test-cases.md
+    format: markdown

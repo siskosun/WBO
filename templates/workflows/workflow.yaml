@@ -1,14 +1,16 @@
-id: example
-name: Example
+id: example-workflow
+name: Example workflow
 version: 1.0.0
-description: Example workflow requiring human review.
+description: Replace with the purpose of this reusable workflow.
+inputs: []
 steps:
-  - id: draft
+  - id: prepare
     type: agent_task
-    instruction: Draft the requested output.
-  - id: approve
+    instruction: Inspect the request and prepare a draft.
+  - id: review
     type: user_approval
-    prompt: Review before saving or sharing.
+    prompt: Review the proposed result before it is saved or shared.
   - id: save
     type: output
-    path: outputs/result.md
+    path: outputs/example-result.md
+    format: markdown

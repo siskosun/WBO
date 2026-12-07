@@ -1,2 +1,18 @@
 # Workspace Format
-Knowledge: Markdown with YAML frontmatter including title, type, status, created, updated, sources. Record source/retrieval dates, scope, and limitations. Workflow YAML requires id, name, version, description, steps. Supported step types: agent_task, user_approval, local_script, tool_call, output. Script and output paths must stay inside the workspace. WBO validates definitions but does not execute arbitrary commands.
+
+## Knowledge
+Knowledge notes use Markdown with YAML frontmatter. Recommended fields: title, type, status, created, updated, sources, aliases, and stale_after. Record source date, retrieval date, scope, and limitations when relevant. A SHA-256 hash identifies bytes, not truth.
+
+## Skills
+Each Skill is a folder containing SKILL.md, optional scripts/, references/, and assets/. The folder name must match the Skill name. Skills explain how to perform a class of work.
+
+## Workflows
+Workflow YAML lives under workflows/ and requires id, name, version, description, and steps. Supported step types:
+- skill: invoke a named local Skill with a task.
+- agent_task: natural-language task instruction.
+- user_approval: explicit human approval prompt.
+- local_script: workspace-relative script path.
+- tool_call: named tool available to the Agent.
+- output: workspace-relative output path.
+
+WBO validates workflow definitions and records execution events. The AI Agent interprets the workflow; WBO does not execute arbitrary YAML commands.
