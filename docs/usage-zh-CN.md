@@ -1,13 +1,14 @@
 # WBO 使用说明
 
-在具有本机终端和文件权限的 Agent 会话中使用，例如 Codex 的本地项目会话或 Claude Code。把下面的指令复制给 Agent，将尖括号内的值换成你的工作区、资料和任务要求。本说明适用于包含报告交付修补的 WBO 0.5.1。 [修补分支](https://github.com/siskosun/WBO/tree/fix/report-delivery-051)
+在具有本机终端和文件权限的 Agent 会话中使用，例如 Codex 的本地项目会话或 Claude Code。把下面的指令复制给 Agent，将尖括号内的值换成你的工作区、资料和任务要求。步骤产物验收使用带 `run next` 和 `run result` 的 WBO 源码，可用 `wbo run --help` 确认可用命令。
 
 ## WBO 能做什么
 
-- **建立工作区。** 保存项目规则、资料、知识笔记、流程和交付物，检查工作区状态。
+- **建立和发现工作区。** 保存项目规则、资料、知识笔记、流程和交付物。用 `wbo guide` 查看当前能用的资产和规则。
 - **登记和提取资料。** 保留原文件、版本哈希及提取结果，可按版本追溯和对照资料。
 - **搜索和积累知识。** 查找既有笔记、Skill、流程与模板，创建带来源的知识笔记。
 - **运行与恢复工作流。** 记录流程步骤、人工审批、输出路径及运行回执。
+- **交接并核验步骤产物。** 将已验收的 CSV 或 JSON 交给下游，校验失败时停在当前步骤。
 - **核验报告数字。** 根据固定版本的源表、指标口径和公式重算清单里的数字，并在交付时检查。
 - **创建和管理部门插件。** 集中维护部门指标、Agent Skill、工作流和报告模板，支持安装、校验和版本切换。
 
@@ -15,11 +16,21 @@
 
 **发给 Agent**
 
-> 请在本机安装 WBO。仓库是 https://github.com/siskosun/WBO ，使用包含报告交付修补的 `fix/report-delivery-051` 分支。源码放在 <代码目录>，私有工作区放在 <工作区绝对路径>。先检查是否已有可用安装和工作区，优先复用。需要处理 Word、Excel 或 PDF，请安装 `extract` 扩展。完成后告诉我实际运行的 WBO 路径、版本、源码提交、工作区路径和校验结果。
+> 请在本机安装 WBO。仓库是 https://github.com/siskosun/WBO ，使用 <WBO 源码目录或指定提交>。如需步骤产物验收，请确认安装后 `wbo run --help` 列出 `next` 和 `result`。源码放在 <代码目录>，私有工作区放在 <工作区绝对路径>。先检查是否已有可用安装和工作区，优先复用。需要处理 Word、Excel 或 PDF，请安装 `extract` 扩展。完成后告诉我实际运行的 WBO 路径、版本、源码提交、工作区路径和校验结果。
 
-Agent 检查 Python 3.10 或更高版本和 Git，准备带固定子模块的源码及独立 Python 环境。它初始化或接入工作区后，读取工作区的 `AGENTS.md`、`purpose.md`、`index.md`，并运行 `wbo status`、`wbo review list`、`wbo validate` 和 `wbo workflows validate`。修补前后的安装都可能显示 `0.5.1`，核对源码提交可确认是否使用了修补版。
+Agent 检查 Python 3.10 或更高版本和 Git，准备带固定子模块的源码及独立 Python 环境。它初始化或接入工作区后，读取工作区的 `AGENTS.md`、`purpose.md`、`index.md`，并运行 `wbo guide` 查看可用的模板、流程和规则，用 `wbo status`、`wbo review list` 和 `wbo validate` 核对当前状态。安装版本号相同的情况下，核对源码提交和实际命令可确认功能是否可用。
 
-已有工作区时，新会话可以直接说“使用 <工作区绝对路径> 继续工作，先读工作区说明并列出当前待复核事项”。需要把 Skill 导入客户端时，先让 Agent 查看目标和导出预览，确认目的目录后再应用。选择对应项目的目录可避免把私有 Skill 导到共享位置。 [安装与 Agent 接入](../README.md#for-ai-agents)
+已有工作区时，新会话可以直接说“在 <工作区绝对路径> 先运行 `wbo guide`，读工作区规则，再列出当前待复核事项”。需要把 Skill 导入客户端时，先让 Agent 查看目标和导出预览，确认目的目录后再应用。选择对应项目的目录可避免把私有 Skill 导到共享位置。 [安装与 Agent 接入](../README.md#for-ai-agents)
+
+## Agent 进入工作区先读指南
+
+**发给 Agent**
+
+> 在 <工作区> 运行 `wbo guide -w "<工作区>"`。先读指南列出的规则文件，再从当前工作区选择适合任务的模板或流程。流程受阻时，根据指南定位需要核对的配置或工具。
+
+`wbo guide` 输出 Markdown，列出本地模板、通过预检的工作流、已启用插件的可用资产和适用规则。流程列表给出可以传给 `wbo run start` 的引用。有配置问题、缺少工具或缺少必验指标的流程会单列。工作区策略、人审要求和权威指标也可在同一份指南里查看。它读取资产和策略的相关元数据，材料正文仍由 Agent 按任务需要读取。
+
+已在工作区目录内，或已设置 `WBO_WORKSPACE` 时，可以直接运行 `wbo guide`。在普通目录里直接运行会显示初始化指引。新建工作区的 `AGENTS.md` 包含这个入口，已有工作区也可以从提示词直接调用。
 
 ## 提取资料并入库
 
@@ -38,6 +49,24 @@ Agent 调用 `wbo ingest`。原件归档到 `materials/`，可用的提取结果
 > 在 <工作区> 查找 <问题> 的现有口径和相关记录。优先使用能追溯到已登记原件的笔记，列出结论、出处、适用时间和待复核事项。把这次确认的新结论写成一篇可复用笔记，给我笔记路径。
 
 Agent 用 `wbo search` 或 `wbo query` 查找已有资产，阅读命中笔记及对应来源版本。需要留存结果时，用 `wbo note new` 创建带来源的笔记。若新版本触发待复核记录，Agent 用 `wbo review list` 找出相关笔记，交由负责人决定保留历史说法还是采用修订说法。 [知识、来源和复核](workspace-format.md#knowledge)
+
+## 执行带产物验收的工作流
+
+**发给 Agent**
+
+> 在 <工作区> 运行 <工作流文件>，期间为 <期间>，输入为 <资料路径或已授权工具>。把取数结果保存到 WBO 分配的暂存位置。通过列、期间和唯一键检查后，再读取 WBO 交接的正式文件生成汇总。遇到校验错误，告诉我出错步骤和规则，修正后继续。交付时给我运行 ID、汇总路径和验收回执。
+
+Agent 先运行 `wbo run next` 读取当前步骤。对于 `action`，用 `wbo run step --status started` 取得尝试令牌和 `artifacts.<名称>.stage_path`。按需创建该路径的父目录，再将 CSV 或 JSON 写入暂存位置。随后用 `wbo run result` 提交令牌与执行状态。
+
+```bash
+wbo run next "<运行 ID>" -w "<工作区>"
+wbo run step "<运行 ID>" "<步骤 ID>" --status started -w "<工作区>"
+wbo run result "<运行 ID>" "<步骤 ID>" --attempt "<尝试令牌>" --status succeeded -w "<工作区>"
+```
+
+WBO 验收并冻结同一次提交的所有必需产物。下一步通过 `run next` 获得正式文件路径和 SHA-256，并从该路径读取。校验失败时，CLI 以退出码 1 返回 JSON 诊断，并关闭当前尝试。修正后重新开始该步骤。工具已明确报错时，用 `run result --status failed` 和 `--summary` 登记原因。断线恢复时，使用 `run next` 读取活动尝试的令牌和暂存路径，先核实原工具调用的结果。看到 `ready_to_finish` 后，再执行 `wbo run finish` 做最终检查。
+
+通用流程可从工作区内的一张 CSV 开始，让第一步检查所需列、数据期间和记录主键，第二步汇总已验收的表格并输出 JSON。下游用 `{artifact: extract.rows}` 直接引用上游产物。[完整工作流示例与校验规则](workspace-format.md#action-steps-and-artifact-handoff)
 
 ## 生成报告并核验数字
 
@@ -77,7 +106,7 @@ Agent 执行 `wbo plugin init`，并按真实材料完善脚手架。插件源�
 
 > 继续 <工作区> 的流程 <run_id>。检查当前步骤、已有产出和下一步，复用本次运行的输入与输出路径。如果在等我审批，把待审产物、审批内容和对应步骤发给我。收到我的确认后，继续登记步骤和核验最终交付。
 
-Agent 用 `wbo run show` 或 `wbo run resume` 定位当前运行，通过 `wbo run step` 记录完成情况。流程要求审批时，由人打开独立可信终端，执行 `wbo run approve "<运行 ID>" "<步骤 ID>" --actor "<审批人 ID>" -w "<工作区>"` 并按提示确认。知识复核的 `wbo review resolve` 同样由人执行。把人已完成审批的消息和运行 ID 发回 Agent，由它继续完成后续步骤。 [人工审批和权限边界](agent-permissions.md)
+Agent 用 `wbo run show` 或 `wbo run resume` 定位当前运行。普通步骤用 `wbo run step` 登记状态，`action` 步骤用 `wbo run next` 查询尝试与产物，用 `wbo run result` 登记验收结果。流程要求审批时，由人打开独立可信终端，执行 `wbo run approve "<运行 ID>" "<步骤 ID>" --actor "<审批人 ID>" -w "<工作区>"` 并按提示确认。知识复核的 `wbo review resolve` 同样由人执行。把人已完成审批的消息和运行 ID 发回 Agent，由它继续完成后续步骤。 [人工审批和权限边界](agent-permissions.md)
 
 ## 更新插件、加严交付或排查问题
 

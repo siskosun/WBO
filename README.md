@@ -16,6 +16,7 @@ python -m venv .venv
 # macOS/Linux: source .venv/bin/activate
 python -m pip install -e ".[dev,extract]"
 wbo init ~/Wanba-Workspace
+wbo guide -w ~/Wanba-Workspace
 wbo status -w ~/Wanba-Workspace
 wbo validate -w ~/Wanba-Workspace
 ```
@@ -26,9 +27,9 @@ If submodules were not initialized: `git submodule update --init --recursive`. T
 
 When the user shares this repository link and asks to use or install WBO, follow these five steps. If shell or filesystem access is unavailable, report that local installation was not performed.
 
-1. **Read and clone.** Read root AGENTS.md. Clone with `git clone --recurse-submodules https://github.com/siskosun/WBO.git`; initialize missing submodules with `git submodule update --init --recursive`. Install from the checkout using `python -m pip install -e ".[dev,extract]"`.
+1. **Read and clone.** Read root AGENTS.md. Clone with `git clone --recurse-submodules https://github.com/siskosun/WBO.git`; initialize missing submodules with `git submodule update --init --recursive`. Follow the [platform installation commands in AGENTS.md](AGENTS.md#install-and-verify-wbo).
 2. **Initialize a separate workspace.** Run `wbo init "<private-workspace>"`. Reuse an existing workspace when appropriate. The command creates AGENTS.md, the wiki, Skills, Workflows and templates without overwriting user files. Never put company data in the public checkout.
-3. **Bind the workspace.** Use `export WBO_WORKSPACE="/absolute/path/to/workspace"` on macOS/Linux or `$env:WBO_WORKSPACE = "C:\\path\\to\\workspace"` in PowerShell. Alternatively pass `-w "<workspace>"` to each command. Read generated AGENTS.md, purpose.md and index.md.
+3. **Bind the workspace.** Use `export WBO_WORKSPACE="/absolute/path/to/workspace"` on macOS/Linux or `$env:WBO_WORKSPACE = "C:\\path\\to\\workspace"` in PowerShell. Alternatively pass `-w "<workspace>"` to each command. Run `wbo guide` to discover current workspace templates, workflows and rules. Read generated AGENTS.md, purpose.md and index.md.
 4. **Discover and export Skills.** Run `wbo skills targets` and `wbo skills export --auto --sync` for a preview. Review destination and diff; select one target with WBO_SKILLS_DIR if multiple are found. Apply using `wbo skills export --auto --sync --apply`. An explicit destination is also supported. Some clients require reload or manual instruction loading; AGENTS.md is persistent context, not restoration of chat history.
 5. **Verify and begin work.** Run `wbo status`, `wbo review list`, `wbo validate`, and `wbo workflows validate`. Use existing source-linked knowledge, Skills and Workflows before creating duplicates. Report actual results.
 
@@ -53,6 +54,7 @@ Required inputs must be supplied. Use the immutable workflow and path-input snap
 
 ```bash
 wbo init <path>
+wbo guide -w <workspace>
 wbo status -w <workspace>
 wbo scan -w <workspace>
 wbo scan -w <workspace> --deep

@@ -128,7 +128,11 @@ def init_workspace(path,name=None,install_skills=True,obsidian=False):
         copied=_copy_tree_additive(resource_path("templates"),safe_path(root,"templates"))
         installed_templates=[Path(item).relative_to(root).as_posix() for item in copied]
     return {"workspace":str(root),"created":created,"installed_skills":installed,"installed_workflows":installed_workflows,"installed_templates":installed_templates,"migrated_legacy_knowledge":migrated,"gitignore_entries_added":ignore_added,"obsidian_config":obsidian_config}
-def resolve_workspace(explicit=None):
-    root=Path(explicit or os.environ.get("WBO_WORKSPACE") or Path.cwd()).expanduser().resolve()
-    if not root.is_dir() or not safe_path(root,".wbo/config.json").is_file():raise ValueError(f"Not a WBO workspace: {root}. Run 'wbo init <path>' first.")
+def resolve_workspace(explicit=None, *, allow_unconfigured=False):
+    selected = explicit or os.environ.get("WBO_WORKSPACE")
+    root = Path(selected or Path.cwd()).expanduser().resolve()
+    if not root.is_dir() or not safe_path(root, ".wbo/config.json").is_file():
+        if allow_unconfigured and not selected:
+            return None
+        raise ValueError(f"Not a WBO workspace: {root}. Run 'wbo init <path>' first.")
     return root

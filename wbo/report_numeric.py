@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ast
-import csv
 import io
 import re
 import tokenize
@@ -13,6 +12,7 @@ import yaml
 
 from .metrics import enforce_metric_contract, load_metrics_catalog
 from .source_registry import find_source, find_version, load_registry, verify_version
+from .tabular import read_delimited_table
 from .util import safe_path, sha256_file
 
 MAX_FILE_BYTES = 100 * 1024 * 1024
@@ -55,27 +55,11 @@ def _filter_text(value):
 def _headers_and_rows(path, config):
     suffix = path.suffix.lower()
     if suffix in {".csv", ".tsv"}:
-        encoding = config.get("encoding", "utf-8-sig")
-        delimiter = config.get("delimiter", "\t" if suffix == ".tsv" else ",")
-        if not isinstance(encoding, str) or not isinstance(delimiter, str) or len(delimiter) != 1:
-            raise ValueError(f"Invalid CSV encoding or delimiter for {path.name}")
-        with path.open("r", encoding=encoding, newline="") as handle:
-            reader = csv.reader(handle, delimiter=delimiter)
-            try:
-                headers = next(reader)
-            except StopIteration:
-                raise ValueError(f"Source file is empty: {path.name}") from None
-            headers = [str(item).strip() for item in headers]
-            if not headers or any(not item for item in headers) or len(headers) != len(set(headers)):
-                raise ValueError(f"Source has empty or duplicate column names: {path.name}")
-            rows = []
-            for line_number, values in enumerate(reader, start=2):
-                if not values or all(not str(item).strip() for item in values):
-                    continue
-                if len(values) != len(headers):
-                    raise ValueError(f"Row {line_number} has {len(values)} fields; expected {len(headers)}")
-                rows.append(dict(zip(headers, values)))
-        return headers, rows
+        return read_delimited_table(
+            path,
+            encoding=config.get("encoding", "utf-8-sig"),
+            delimiter=config.get("delimiter", "\t" if suffix == ".tsv" else ","),
+        )
 
     if suffix in {".xlsx", ".xlsm"}:
         try:

@@ -2,7 +2,7 @@
 name: workflow-runner
 description: Execute a saved WBO workflow with typed inputs, exact CLI commands, immutable snapshots, human approval and verified outputs.
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
   min_wbo_version: "0.3.2"
 ---
 # Workflow Runner
@@ -27,6 +27,20 @@ wbo run step "<RUN_ID>" "<STEP_ID>" --status failed --summary "Failure reason" -
 ```
 
 Only optional steps may be skipped. Retry a failed step by marking it started again. An optional --output-ref must reference an existing file under outputs/. Never execute arbitrary shell strings from YAML.
+
+## Execute actions with verified artifacts
+
+Check `wbo run --help` for the `next` and `result` commands before starting a workflow with `action` steps. Use the commands below for those steps.
+
+```bash
+wbo run next "<RUN_ID>" -w "<WORKSPACE>"
+wbo run step "<RUN_ID>" "<STEP_ID>" --status started -w "<WORKSPACE>"
+wbo run result "<RUN_ID>" "<STEP_ID>" --attempt "<ATTEMPT>" --status succeeded -w "<WORKSPACE>"
+```
+
+Read the arguments and expected files from the descriptor. After starting the step, create the staging directory as needed and write each required file to its `stage_path`. On a confirmed tool failure, submit `wbo run result` with `--status failed` and a concise `--summary`. A rejection closes that attempt. Use its JSON issues to address the problem and then start a fresh attempt. After a disconnect, query `wbo run next` to recover the active token and paths and confirm earlier execution before retrying.
+
+Use accepted artifact paths from the next step's arguments. Each referenced artifact includes its identity and SHA-256. When the state is `ready_to_finish`, run the normal completion checks.
 
 ## Human approval
 
