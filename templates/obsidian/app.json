@@ -1,0 +1,16 @@
+{
+  "useMarkdownLinks": true,
+  "newLinkFormat": "relative",
+  "userIgnoreFilters": [
+    "raw/",
+    "materials/",
+    "inbox/",
+    "outputs/",
+    "manifests/",
+    "logs/",
+    "templates/",
+    "skills/",
+    "workflows/",
+    ".wbo/"
+  ]
+}
