@@ -72,8 +72,8 @@ def test_validate_warns_about_wikilinks_but_ignores_code_fences(tmp_path):
     from wbo.validate import validate_workspace
     workspace=tmp_path/'workspace';init_workspace(workspace)
     note=workspace/'wiki'/'concepts'/'wikilinks.md'
-    note.write_text('# Links\\n\\n[[missing-note]]\\n\\n```md\\n[[example-in-code]]\\n```\\n',encoding='utf-8')
+    note.write_text("# Links\n\n[[missing-note]]\n\n```md\n[[example-in-code]]\n```\n",encoding="utf-8")
     result=validate_workspace(workspace)
-    warnings=[x for x in result['warnings'] if x['path']=='wiki/concepts/wikilinks.md']
+    warnings=[x for x in result['warnings'] if Path(x['path']).as_posix()=='wiki/concepts/wikilinks.md']
     assert len(warnings)==1
     assert 'wikilink' in warnings[0]['message']
