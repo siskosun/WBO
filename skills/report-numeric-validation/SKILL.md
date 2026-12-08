@@ -19,7 +19,7 @@ Use this Skill whenever a report contains decision-relevant numbers that must be
    - a literal report anchor that appears before the number;
    - the number position after the anchor if more than one number follows;
    - the expected unit, decimal places and any justified tolerance;
-   - the source column, exact filters and aggregation for every input;
+   - the source column, exact filters and explicit aggregation for every source input;
    - an explicit formula using only input names and +, -, *, / operators.
 5. Include every dimension that changes the meaning of the number, such as game, period, platform, currency, cohort, event type and gross/net basis. Use expected_rows when the selected row count is known. A zero-row selection is an error, never an implicit zero.
 6. Run wbo report validate report-checks/<name>.numeric.yaml. Resolve every mismatch by checking the source selection, formula, report text and unit. Do not automatically edit the report to make it pass.
@@ -27,7 +27,7 @@ Use this Skill whenever a report contains decision-relevant numbers that must be
 
 ## Supported inputs and reports
 
-- Source tables: CSV, TSV and XLSX.
+- Source tables: CSV, TSV and XLSX. XLSX source definitions must explicitly name the worksheet.
 - Report files: Markdown, TXT, DOCX, PPTX, PDF and XLSX.
 - Office and PDF extraction requires the extract extra: pip install "wanba-business-os[extract]".
 - Formula calculations use decimal arithmetic. Formula expressions are deliberately limited; do not use Python code, SQL or arbitrary function calls in the manifest.
