@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- Add source-backed report number validation: registered source hashes, CSV/XLSX locators, restricted Decimal formulas, explicit units and exact report anchors.
 - Add opt-in Obsidian app configuration without rewriting knowledge frontmatter.
 - Add a Claude Code PreToolUse guard template for approval bypass commands and direct writes to protected WBO state.
 - Record workflow approval risk level and impact in the hash-chained event stream.
