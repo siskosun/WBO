@@ -83,7 +83,9 @@ def main(argv=None):
         if args.command=="status":
             manifest=workspace/"manifests"/"sources.json"
             summary=json.loads(manifest.read_text(encoding="utf-8")).get("summary") if manifest.exists() else None
-            _emit({"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file()),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file()),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":len(list((workspace/"workflows").glob("*.yaml")))+len(list((workspace/"workflows").glob("*.yml"))),"source_manifest":summary,"source_registry":{"sources":len(load_registry(workspace)["sources"]),"versions":sum(len(s["versions"]) for s in load_registry(workspace)["sources"])},"source_reviews":list_reviews(workspace)["summary"]});return 0
+            skill_state=_compare_skills(builtin_skills(),workspace/"skills")
+            drift_warnings=[{"path":"skills/"+x["name"],"message":"Built-in Skill differs from this package; run wbo skills check/update and wbo skills export --sync"} for x in skill_state["skills"] if x["status"] in {"modified","missing"}]
+            _emit({"warnings":drift_warnings,"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file()),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file()),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":len(list((workspace/"workflows").glob("*.yaml")))+len(list((workspace/"workflows").glob("*.yml"))),"source_manifest":summary,"source_registry":{"sources":len(load_registry(workspace)["sources"]),"versions":sum(len(s["versions"]) for s in load_registry(workspace)["sources"])},"source_reviews":list_reviews(workspace)["summary"]});return 0
         if args.command=="scan":
             if args.max_file_mb<1:raise ValueError("--max-file-mb must be positive")
             _emit(scan_sources(workspace,args.max_file_mb,args.deep));return 0

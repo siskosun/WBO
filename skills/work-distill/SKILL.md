@@ -3,6 +3,7 @@ name: work-distill
 description: Extract reusable knowledge, Skills, Workflows, and templates from completed work or a conversation.
 metadata:
   version: "1.2.0"
+  min_wbo_version: "0.3.2"
 ---
 # Work Distill
 

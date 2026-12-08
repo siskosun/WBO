@@ -3,6 +3,7 @@ name: knowledge-query
 description: Search and synthesize durable knowledge, Skills, Workflows, and source notes in a WBO workspace.
 metadata:
   version: "1.2.0"
+  min_wbo_version: "0.3.2"
 ---
 # Knowledge Query
 

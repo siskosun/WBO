@@ -4,6 +4,9 @@ from .workflow import list_workflows
 from .source_registry import load_registry,verify_registry,verify_reference
 from .review import list_reviews
 import yaml
+from . import __version__
+from .workspace import builtin_skills
+from .util import sha256_file
 FM=re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|$)",re.S)
 LINK=re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
 SECRET=[(re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),"private key"),(re.compile(r"\bAKIA[0-9A-Z]{16}\b"),"AWS key"),(re.compile(r"(?i)\b(?:password|passwd|client_secret|access_token)\s*[:=]\s*['\"]?[^\s'\"\n]{8,}"),"credential assignment")]
@@ -13,6 +16,24 @@ def _frontmatter(path):
     try:data=yaml.safe_load(match.group(1))
     except yaml.YAMLError as exc:return None,f"invalid YAML: {exc}"
     return (data,None) if isinstance(data,dict) else (None,"frontmatter must be a mapping")
+def _version_tuple(value):
+    if not isinstance(value,str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)*',value):
+        raise ValueError('version must contain dot-separated integers')
+    return tuple(int(part) for part in value.split('.'))
+
+def _skill_drift(workspace):
+    builtin=builtin_skills();installed=workspace/'skills';warnings=[]
+    for source in sorted(builtin.iterdir()):
+        if not source.is_dir() or not (source/'SKILL.md').is_file():continue
+        target=installed/source.name
+        if not target.is_dir():
+            warnings.append({'path':f'skills/{source.name}','message':'Built-in Skill is missing; run wbo skills update'})
+            continue
+        def hashes(root):
+            return {p.relative_to(root).as_posix():sha256_file(p) for p in root.rglob('*') if p.is_file() and not p.is_symlink()}
+        if hashes(source)!=hashes(target):
+            warnings.append({'path':f'skills/{source.name}','message':'Built-in Skill differs from the installed package; run wbo skills check/update and wbo skills export --sync'})
+    return warnings
 def validate_workspace(workspace,check_secrets=False,deep=False):
     errors=[];warnings=[];skills=workspace/"skills"
     if skills.exists():
@@ -25,6 +46,14 @@ def validate_workspace(workspace,check_secrets=False,deep=False):
             for key in ("name","description"):
                 if not data.get(key):errors.append({"path":str(path.relative_to(workspace)),"message":f"missing {key}"})
             if data.get("name") and data["name"]!=folder.name:errors.append({"path":str(path.relative_to(workspace)),"message":"name must match Skill directory"})
+            metadata=data.get("metadata",{})
+            minimum=metadata.get("min_wbo_version") if isinstance(metadata,dict) else None
+            if minimum is not None:
+                try:
+                    if _version_tuple(minimum)>_version_tuple(__version__):
+                        errors.append({"path":str(path.relative_to(workspace)),"message":f"requires WBO {minimum} or newer; current version is {__version__}"})
+                except ValueError as exc:
+                    errors.append({"path":str(path.relative_to(workspace)),"message":f"invalid min_wbo_version: {exc}"})
     for item in list_workflows(workspace):
         for message in item.get("errors",[]):errors.append({"path":item["path"],"message":message})
     try:
@@ -75,4 +104,5 @@ def validate_workspace(workspace,check_secrets=False,deep=False):
                 except UnicodeDecodeError:continue
                 for pattern,label in SECRET:
                     if pattern.search(text):errors.append({"path":str(path.relative_to(workspace)),"message":f"possible {label}; review manually"})
+    warnings.extend(_skill_drift(workspace))
     return {"ok":not errors,"errors":errors,"warnings":warnings,"error_count":len(errors),"warning_count":len(warnings)}

@@ -3,6 +3,7 @@ name: resource-management
 description: Inventory, reconcile, allocate, and review operational resources such as budgets, people, rooms, devices, licenses, and inventory.
 metadata:
   version: "1.0.0"
+  min_wbo_version: "0.3.2"
 ---
 # Resource Management
 
