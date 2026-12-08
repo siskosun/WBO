@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -24,6 +25,11 @@ def main(wheel_directory):
         "wbo/_resources/templates/AGENTS.md",
         "wbo/_resources/templates/agent-permissions.md",
         "wbo/_resources/templates/report-numeric-check.yaml",
+        "wbo/_resources/templates/data-quality-check.yaml",
+        "wbo/_resources/templates/report-evidence.yaml",
+        "wbo/_resources/templates/query-receipt.yaml",
+        "wbo/_resources/templates/media-buying-report.md",
+        "wbo/_resources/examples/media-buying-quality-workflow.yaml",
         "wbo/_resources/templates/workspace-policy.yaml",
         "wbo/_resources/templates/plugins/plugin.yaml",
         "wbo/_resources/templates/plugins/metrics.yaml",
@@ -76,6 +82,9 @@ def main(wheel_directory):
         assert (workspace / "templates" / "plugins" / "metrics.yaml").is_file()
         assert (workspace / "templates" / "workspace-policy.yaml").is_file()
         assert (workspace / "workflows" / "campaign-planning-workflow.yaml").is_file()
+        for name in ("data-quality-check.yaml", "report-evidence.yaml", "query-receipt.yaml", "media-buying-report.md"):
+            assert (workspace / "templates" / name).is_file()
+        assert (workspace / "workflows" / "media-buying-quality-workflow.yaml").is_file()
         guide = subprocess.run(
             [sys.executable, "-m", "wbo", "guide", "-w", str(workspace)],
             cwd=root,
@@ -128,6 +137,58 @@ def main(wheel_directory):
         subprocess.run([sys.executable, "-m", "wbo", "report", "validate", "report-checks/report.numeric.yaml", "--require-pinned", "-w", str(workspace)], cwd=root, env=env, check=True)
         subprocess.run([sys.executable, "-m", "wbo", "validate", "-w", str(workspace)], cwd=root, env=env, check=True)
         subprocess.run([sys.executable, "-m", "wbo", "lint", "--strict", "-w", str(workspace)], cwd=root, env=env, check=True)
+
+
+        # Exercise joined gates from the installed wheel with synthetic files only.
+        def call_wbo(*args):
+            command = [sys.executable, "-m", "wbo", *args, "-w", str(workspace)]
+            completed = subprocess.run(command, cwd=root, env=env, capture_output=True, encoding="utf-8")
+            if completed.returncode:
+                raise RuntimeError(f"Wheel smoke failed: {command}: {completed.stdout}\n{completed.stderr}")
+            return json.loads(completed.stdout)
+
+        def write_manifest(relative, obj):
+            target = workspace / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+
+        sample = root / "synthetic.csv"
+        sample.write_text("channel,spend\nexample,100\n", encoding="utf-8")
+        registered = call_wbo("ingest", str(sample))
+        source = {"source_id": registered["source_id"], "version": registered["source_sha256"]}
+        sql = workspace / "materials/synthetic.sql"
+        sql.write_text("SELECT 100 AS spend;", encoding="utf-8")
+        run = call_wbo("run", "start", "media-buying-quality-workflow.yaml")
+        run_id = run["run_id"]
+        report = run["resolved_outputs"]["deliver_report"]
+        numeric = run["resolved_numeric_manifests"]["deliver_report"]
+        quality = run["resolved_data_quality_manifests"]["deliver_report"]
+        evidence = run["resolved_evidence_manifests"]["deliver_report"]
+        receipt = f"outputs/runs/{run_id}/query.receipt.yaml"
+        call_wbo("run", "step", run_id, "deliver_report", "--status", "started")
+        (workspace / report).parent.mkdir(parents=True, exist_ok=True)
+        (workspace / report).write_text("Spend: 100 yuan\n\nExample conclusion.\n", encoding="utf-8")
+        write_manifest(receipt, {"schema_version": 1, "query": {"sql_path": "materials/synthetic.sql",
+            "sql_sha256": hashlib.sha256(sql.read_bytes()).hexdigest(), "job_id": "synthetic"},
+            "result": source})
+        write_manifest(quality, {"schema_version": 1, "sources": {"s": {**source, "query_receipt": receipt}},
+            "checks": [{"id": "rows", "source": "s", "type": "row_count", "min": 1}]})
+        write_manifest(numeric, {"schema_version": 1, "report": {"path": report}, "sources": {"s": source},
+            "checks": [{"id": "spend", "target": {"anchor": "Spend: "}, "unit": "yuan",
+                        "decimals": 0, "formula": "v", "inputs": {"v": {
+                            "source": "s", "column": "spend", "aggregation": "sum"}}}]})
+        write_manifest(evidence, {"schema_version": 1, "report": {"path": report}, "numeric_manifest": numeric,
+            "claims": [{"id": "conclusion", "statement": "Example conclusion.",
+                        "target": {"block_text": "Example conclusion."},
+                        "evidence": [{"type": "numeric_check", "check_id": "spend"}]}]})
+        assert call_wbo("data", "receipt", receipt, "--require-pin")["ok"]
+        assert call_wbo("data", "validate", quality, "--require-query-receipts")["ok"]
+        assert call_wbo("report", "evidence-validate", evidence)["ok"]
+        call_wbo("run", "step", run_id, "deliver_report", "--status", "completed")
+        finished = call_wbo("run", "finish", run_id, "--status", "completed")
+        assert finished["delivery_verifications"]["deliver_report"]["data_quality"]["ok"]
+        assert finished["delivery_verifications"]["deliver_report"]["evidence"]["ok"]
+        assert call_wbo("validate")["ok"]
 
 
 if __name__ == "__main__":

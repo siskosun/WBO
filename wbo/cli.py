@@ -29,6 +29,10 @@ from .runs import (
 from .search import search_workspace
 from .validate import validate_workspace
 from .report_numeric import validate_report_manifest
+from .data_quality import validate_data_quality
+from .query_receipt import create_query_receipt
+from .report_evidence import validate_report_evidence
+from .validation_common import error as validation_error, exit_code as validation_exit_code, result_base
 from .workflow import list_workflows,load_workflow
 from .workspace import builtin_skills,init_workspace,resolve_workspace
 
@@ -49,7 +53,11 @@ def _parser():
     item=commands.add_parser("ingest");item.add_argument("source",nargs="?");item.add_argument("-w","--workspace");item.add_argument("--force",action="store_true");item.add_argument("--max-rows",type=int);item.add_argument("--pending",action="store_true");item.add_argument("--historical",action="store_true");item.add_argument("--timeout",type=int,default=300);item.add_argument("--version-of")
     item=commands.add_parser("query");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--limit",type=int,default=10);item.add_argument("--include-raw",action="store_true")
     item=commands.add_parser("lint");item.add_argument("-w","--workspace");item.add_argument("--strict",action="store_true");item.add_argument("--strict-drift",action="store_true")
+    data=commands.add_parser("data");ds=data.add_subparsers(dest="data_command",required=True)
+    item=ds.add_parser("validate");item.add_argument("manifest");item.add_argument("-w","--workspace");item.add_argument("--require-query-receipts",action="store_true")
+    item=ds.add_parser("receipt");item.add_argument("manifest");item.add_argument("-w","--workspace");item.add_argument("--require-pin",action="store_true")
     report=commands.add_parser("report");rp=report.add_subparsers(dest="report_command",required=True)
+    item=rp.add_parser("evidence-validate");item.add_argument("manifest");item.add_argument("-w","--workspace")
     item=rp.add_parser("validate");item.add_argument("manifest");item.add_argument("--require-pinned",action="store_true");item.add_argument("-w","--workspace")
     metrics=commands.add_parser("metrics");mt=metrics.add_subparsers(dest="metrics_command",required=True)
     item=mt.add_parser("list");item.add_argument("-w","--workspace")
@@ -170,7 +178,18 @@ def main(argv=None):
         if args.command=="correct":
             code,payload=correct_workspace(workspace,args.fact,args.stale,args.target,args.replacement,args.apply)
             _emit(payload);return code
+        if args.command=="data":
+            if args.data_command == "receipt":
+                result = create_query_receipt(workspace, args.manifest, require_pin=args.require_pin)
+            else:
+                result = validate_data_quality(workspace, args.manifest, require_query_receipts=args.require_query_receipts)
+            _emit(result, utf8=True)
+            return validation_exit_code(result)
         if args.command=="report":
+            if args.report_command == "evidence-validate":
+                result = validate_report_evidence(workspace, args.manifest)
+                _emit(result, utf8=True)
+                return validation_exit_code(result)
             result=validate_report_manifest(workspace,args.manifest,require_pinned_sources=args.require_pinned);_emit(result);return 0 if result["ok"] else 1
         if args.command=="metrics":
             catalog=load_metrics_catalog(workspace)
@@ -234,11 +253,11 @@ def main(argv=None):
                     if len(args.input_ref)!=1 or len(path_inputs)!=1 or path_inputs[0] in inputs:raise ValueError("Use -i KEY=VALUE for declared inputs")
                     inputs[path_inputs[0]]=args.input_ref[0]
                 result = start_run(workspace, args.workflow, inputs)
-                _emit(result, utf8=bool(result.get("action_protocol")))
+                _emit(result, utf8=bool(result.get("action_protocol") or result.get("resolved_data_quality_manifests") or result.get("resolved_evidence_manifests") or result.get("delivery_verifications")))
                 return 0
             if args.run_command == "step":
                 result = record_step(workspace, args.run_id, args.step_id, args.status, args.summary, args.output_ref)
-                _emit(result, utf8=bool(result.get("action_protocol")))
+                _emit(result, utf8=bool(result.get("action_protocol") or result.get("resolved_data_quality_manifests") or result.get("resolved_evidence_manifests") or result.get("delivery_verifications")))
                 return 0
             if args.run_command == "next":
                 result = next_run_step(workspace, args.run_id)
@@ -254,17 +273,21 @@ def main(argv=None):
             if args.run_command=="approve":_emit(approve_step(workspace,args.run_id,args.step_id,args.actor));return 0
             if args.run_command in {"show", "resume"}:
                 result = show_run(workspace, args.run_id)
-                _emit(result, utf8=bool(result.get("action_protocol")))
+                _emit(result, utf8=bool(result.get("action_protocol") or result.get("resolved_data_quality_manifests") or result.get("resolved_evidence_manifests") or result.get("delivery_verifications")))
                 return 0
             if args.run_command == "finish":
                 result = finish_run(workspace, args.run_id, args.status, args.summary)
-                _emit(result, utf8=bool(result.get("action_protocol")))
+                _emit(result, utf8=bool(result.get("action_protocol") or result.get("resolved_data_quality_manifests") or result.get("resolved_evidence_manifests") or result.get("delivery_verifications")))
                 return 0
             if args.run_command=="anchor":_emit(anchor_runs(workspace));return 0
             result = list_runs(workspace)
             _emit(result, utf8=any(item["events"][0].get("action_protocol") for item in result))
             return 0
     except Exception as exc:
+        if args.command == "data" or (args.command == "report" and args.report_command == "evidence-validate"):
+            result = validation_error(result_base(args.manifest), "COMMAND_ERROR", exc)
+            _emit(result, utf8=True)
+            return 2
         print(f"wbo: {exc}",file=sys.stderr);return 2
     return 2
 

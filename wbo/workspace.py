@@ -38,7 +38,7 @@ description: Entry point for this local knowledge workspace.
 - [Audit Log](log.md)
 """,
 "log.md":"# Audit Log\n\nAppend dated entries. Preserve historical entries.\n",
-"report-checks/README.md":"# Report Checks\n\nStore version-controlled *.numeric.yaml manifests here. Run wbo report validate <manifest> for an individual report, or wbo validate to check every manifest in this folder and outputs/.\n",
+"report-checks/README.md":"# Report Checks\n\nStore numeric, quality, query receipt and evidence manifests here or in run-scoped outputs/. Never commit private query metadata or data. Run wbo report validate, wbo data validate, wbo data receipt, or wbo report evidence-validate for a single manifest; wbo validate checks recognized manifests here and in outputs/.\n",
 "wiki/index.md":"# Knowledge Wiki\n\nCompiled, source-linked knowledge. Raw source material remains in raw/.\n\n- [Sources](sources/index.md)\n- [Entities](entities/index.md)\n- [Concepts](concepts/index.md)\n- [Patterns](patterns/index.md)\n- [Methods](methods/index.md)\n- [Decisions](decisions/index.md)\n- [Synthesis](synthesis/index.md)\n",
 "wiki/sources/index.md":"# Sources\n\n","wiki/entities/index.md":"# Entities\n\n","wiki/concepts/index.md":"# Concepts\n\n","wiki/patterns/index.md":"# Patterns\n\n","wiki/methods/index.md":"# Methods\n\n","wiki/decisions/index.md":"# Decisions\n\n","wiki/synthesis/index.md":"# Synthesis\n\n",
 ".gitignore":"# Local-only source material and runtime state\ninbox/\nmaterials/\nraw/\noutputs/\nmanifests/\nlogs/\n.wbo/\n*.parquet\n*.csv\n*.xlsx\n*.xls\n*.docx\n*.pptx\n*.pdf\n.env\n.env.*\n"

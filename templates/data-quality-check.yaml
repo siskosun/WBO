@@ -1,0 +1,33 @@
+# Synthetic example only; replace with registered source and expected business scope.
+schema_version: 1
+sources:
+  ads:
+    source_id: "src-REPLACE"
+    version: "REPLACE_WITH_REGISTERED_SHA256"
+    # sheet: Summary
+    # query_receipt: outputs/runs/REPLACE/query.receipt.yaml
+checks:
+  - id: columns
+    type: required_columns
+    source: ads
+    columns: [period, platform, metric, amount]
+  - id: amount_type
+    type: column_type
+    source: ads
+    column: amount
+    expected_type: decimal
+  - id: amount_present
+    type: not_null
+    source: ads
+    column: amount
+  - id: rows
+    type: row_count
+    source: ads
+    min: 1
+  - id: dimensions
+    type: required_partitions
+    source: ads
+    columns: [period, platform]
+    values:
+      - ["2026-01", example_ios]
+      - ["2026-01", example_android]

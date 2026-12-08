@@ -224,5 +224,23 @@ def validate_workspace(workspace,check_secrets=False,deep=False):
             errors.append({"path":str(manifest_path.relative_to(workspace)),"message":message})
         for message in numeric["warnings"]:
             warnings.append({"path":str(manifest_path.relative_to(workspace)),"message":message})
+    from .data_quality import validate_data_quality
+    from .query_receipt import create_query_receipt
+    from .report_evidence import validate_report_evidence
+    for folder in ("report-checks", "outputs"):
+        root = workspace / folder
+        if not root.exists() or root.is_symlink():
+            continue
+        for kind, validator in (("quality", validate_data_quality),
+                                ("receipt", create_query_receipt),
+                                ("evidence", validate_report_evidence)):
+            paths = sorted([*root.rglob(f"*.{kind}.yaml"), *root.rglob(f"*.{kind}.yml")])
+            for manifest in paths:
+                if is_platform_metadata(manifest):
+                    continue
+                relative = manifest.relative_to(workspace).as_posix()
+                result = validator(workspace, relative)
+                for item in result["errors"]:
+                    errors.append({"path": relative, "message": item["message"]})
     warnings.extend(_skill_drift(workspace))
     return {"ok":not errors,"errors":errors,"warnings":warnings,"error_count":len(errors),"warning_count":len(warnings)}

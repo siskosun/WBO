@@ -134,3 +134,8 @@ Completion uses the metric catalog archived at run start and records its hash as
 ## Declarative plugins and metric catalogs
 
 Use `wbo plugin install <directory>` to install a declarative plugin containing `plugin.yaml` (`templates/plugins/plugin.yaml`), optional `metrics/`, `skills/`, `workflows/` and `templates/`. Installed snapshots are stored read-only under `.wbo/plugins/<id>/<version>/` and tracked in `manifests/plugins-lock.json` with deterministic Merkle tree hashes. Baseline plugins (`layer: baseline`) define `canonical.*` or `<id>.*` metrics and cannot be disabled; department plugins (`layer: department`) define `<id>.*` metrics and namespaced `<id>:<skill>` / `<id>:<workflow.yaml>` assets. Optional `manifests/workspace-policy.yaml` (`templates/workspace-policy.yaml`) enforces required baseline plugins, allowed version bounds and mandatory numeric checks on report outputs. Use `wbo skills export --include-plugins` to export active plugin Skills as `wbo-<plugin>-<skill>` without overwriting unmanaged directories, exports from other workspaces or locally edited files.
+
+
+## Data quality, query receipts, and report evidence
+
+See [delivery-verification.md](delivery-verification.md) for version-1 schemas, rule semantics, source/table-view binding, and output gate settings. New *.quality.yaml, *.receipt.yaml and *.evidence.yaml manifests are declarations, not executable plugin assets. Use run-scoped paths under outputs/ for generated reports and private receipts; do not commit sensitive SQL or execution metadata. Existing numeric and wiki claim formats remain supported.

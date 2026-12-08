@@ -134,3 +134,17 @@ Agent 用 `wbo run show` 或 `wbo run resume` 定位当前运行。普通步骤�
 Agent 更新插件源文件后先提升版本，可用 `plugin install --no-activate` 暂存，再用 `plugin pin <插件ID> --version <版本>` 切换已安装快照。输出步骤的 `required_metric_ids` 指定该交付物必须验过的指标。团队可在 `manifests/workspace-policy.yaml` 设置 `require_authoritative_metrics_for_outputs: true`，统一要求正式报告逐项绑定权威指标。启用后运行 `wbo workflows validate` 核对现有流程的门禁声明。 [插件与工作区策略](workspace-format.md#declarative-plugins-and-metric-catalogs) · [工作区策略模板](../templates/workspace-policy.yaml)
 
 遇到 Windows 归档路径受限时，请 Agent 说明失败位置和来源登记状态，再选更短的工作区路径，用原始文件重试。Markdown 锚点应直接出现在成稿可见的正文或表格行。
+
+
+## 数据质量与报告证据联合校验
+
+使用工作区中的 `templates/data-quality-check.yaml`、`templates/query-receipt.yaml` 和 `templates/report-evidence.yaml`。质量检查与数字检查必须绑定同一来源 ID、版本和解析方式；Excel 必须使用相同工作表。质量检查只核验导出数据中实际存在的字段、空值、重复、范围、维度组合和日期覆盖，不推断数仓实际分区是否完整。跨来源计算继续使用原有数值校验。
+
+    wbo data receipt report-checks/query.receipt.yaml -w WORKSPACE
+    wbo data validate report-checks/report.quality.yaml -w WORKSPACE
+    wbo report evidence-validate report-checks/report.evidence.yaml -w WORKSPACE
+    wbo run start media-buying-quality-workflow.yaml -w WORKSPACE
+
+按 run start 返回的 resolved_outputs、resolved_numeric_manifests、resolved_data_quality_manifests、resolved_evidence_manifests 填写对应文件，也可用 run next 查询。回执初次计算 SQL 哈希后应固定 sql_sha256；工作流要求回执时，每个质量来源必须关联相同版本的结果。必需检查失败时，run finish 不得将运行标记为 completed。新命令输出 UTF-8 JSON；退出码 0 表示通过、1 表示声明的规则不匹配、2 表示配置或执行错误。
+
+SQL 参数、Job ID、来源表、分区和提取时间仍是 Agent 自报。WBO 核验本地文件及引用关系，不证明 SQL 实际执行，也不判断业务归因是否成立。证据清单支持数值检查 ID、原始来源引用和固定版本的 Wiki Claim。真实数据、SQL 和回执只留在私有工作区。详见 [联合交付校验规范](delivery-verification.md)。

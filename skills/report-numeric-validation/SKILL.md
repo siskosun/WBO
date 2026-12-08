@@ -40,3 +40,6 @@ Use this Skill whenever a report contains decision-relevant numbers that must be
 - Validation proves only that the explicitly checked report values match the declared source files, filters and formulas. It does not prove that the source query is complete, that business definitions are correct, or that every material number in the report has a check. Review those independently.
 - Scanned PDFs without extractable text cannot be checked by this mechanism. Use a text-based source or an OCR-reviewed report before relying on the result.
 - Keep private source files and reports in the private workspace. Never commit company data to the public WBO repository.
+
+
+For workflows with joined gates, also prepare the run's resolved .quality.yaml and .evidence.yaml manifests. Use registered source ID + version for numeric sources and the same sheet/encoding/delimiter in the quality manifest. Link conclusion blocks to numeric check IDs or pinned source/claim locators. Run wbo data validate and wbo report evidence-validate. A passing linkage does not prove semantic correctness. Query execution metadata is self-reported; WBO provides no independent verification interface.

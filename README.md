@@ -144,3 +144,8 @@ GoogleCloudPlatform/knowledge-compiler is pinned as a Git submodule at a reviewe
 This repository is public. Do not commit company source files, credentials, personal or employee data, raw business data, internal URLs, or confidential conclusions. Keep local source files and outputs in the workspace; raw/, inbox/, materials/, outputs/, manifests/, logs/, and .wbo/ are ignored by default.
 
 WBO ingestion accepts an explicitly supplied local file. It can also ingest supported files in the workspace inbox with `--pending`; it does not crawl arbitrary directories or fetch arbitrary URLs. Workflow YAML is validated and logged but not executed by the CLI; the workflow-runner Skill interprets steps. The secret scanner is basic, not complete DLP. Hashes prove file identity, not source truth.
+
+
+### Deterministic data quality and evidence delivery
+
+Use `wbo data validate <manifest>`, `wbo data receipt <manifest>`, and `wbo report evidence-validate <manifest>` for source-version-bound quality rules, local SQL/result receipts, and conclusion evidence links. The example `media-buying-quality-workflow.yaml` requires joined delivery gates. See [Deterministic delivery verification](docs/delivery-verification.md). These checks verify declared data constraints, file identity and linkage, not external query execution or the semantic truth of conclusions.

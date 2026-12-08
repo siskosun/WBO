@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Share tabular source loading and report text extraction between validators while preserving numeric and action-artifact behavior.
+- Add source-version-pinned declarative data quality rules and query-file receipts; execution metadata remains Agent-reported.
+- Add report evidence manifests linking visible conclusions to passing numeric checks, registered source locators or pinned wiki claims.
+- Freeze quality/evidence manifest paths at run start, require identical registered source versions and table interpretations at delivery, and archive verified manifests. Existing numeric-only workflows remain supported.
+- Add synthetic media buying regression scenarios, Agent templates and a joined workflow example.
+
 ## 0.5.1
 
 - Add `wbo plugin init <destination> --id <plugin_id>` to scaffold ready-to-validate declarative department and baseline plugin repositories outside workspaces and the public checkout.

@@ -73,3 +73,8 @@ wbo run resume "<RUN_ID>" -w "<WORKSPACE>"
 ```
 
 Resume is read-only. Continue from next_step and check earlier external effects before retrying non-idempotent actions. WBO validates and records execution; the host Agent performs authorized tasks.
+
+
+## Joined data quality and report evidence gates
+
+Read resolved_data_quality_manifests and resolved_evidence_manifests from run start/show, or the matching paths from run next. When a workflow declares these gates, prepare manifests at exactly those paths using templates/data-quality-check.yaml, templates/query-receipt.yaml and templates/report-evidence.yaml. Quality and numeric manifests must use identical registered source IDs, versions and table views. If require_query_receipts is true, associate a pinned SQL/result receipt with every quality source. Run wbo data validate and wbo report evidence-validate before finish. The final gate recomputes checks and records local evidence, not external execution or semantic correctness. Do not reuse a passing numeric receipt from another manifest or bypass a failed gate.
