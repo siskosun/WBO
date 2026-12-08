@@ -167,7 +167,7 @@ def validate_workspace(workspace,check_secrets=False,deep=False):
                             source,messages=verify_reference(registry,ref)
                             for message in messages:
                                 (errors if ref.get("version") else warnings).append({"path":relative,"message":message})
-            _validate_claims(workspace,path,data,registry,claims_by_id,supersedes,errors)
+                    _validate_claims(workspace,path,data,registry,claims_by_id,supersedes,errors)
             for target in LINK.findall(text):
                 target=target.strip().strip("<>")
                 if not target or target.startswith(("#","http://","https://","mailto:","data:")):continue
