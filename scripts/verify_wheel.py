@@ -18,6 +18,7 @@ def main(wheel_directory):
     required = [
         "wbo/upstream.json",
         "wbo/_resources/skills/material-ingest/SKILL.md",
+        "wbo/_resources/skills/material-ingest/scripts/register_feishu.py",
         "wbo/_resources/skills/report-numeric-validation/SKILL.md",
         "wbo/_resources/skills/plugin-authoring/SKILL.md",
         "wbo/_resources/templates/AGENTS.md",
@@ -66,12 +67,26 @@ def main(wheel_directory):
         subprocess.run([sys.executable, "-m", "wbo", "init", str(workspace)], cwd=root, env=env, check=True)
         assert (workspace / "AGENTS.md").is_file()
         assert (workspace / "skills" / "material-ingest" / "SKILL.md").is_file()
+        feishu_helper = workspace / "skills" / "material-ingest" / "scripts" / "register_feishu.py"
+        assert feishu_helper.is_file()
+        subprocess.run([sys.executable, str(feishu_helper), "--help"], cwd=root, env=env, check=True)
         assert (workspace / "skills" / "report-numeric-validation" / "SKILL.md").is_file()
         assert (workspace / "skills" / "plugin-authoring" / "SKILL.md").is_file()
         assert (workspace / "templates" / "plugins" / "plugin.yaml").is_file()
         assert (workspace / "templates" / "plugins" / "metrics.yaml").is_file()
         assert (workspace / "templates" / "workspace-policy.yaml").is_file()
         assert (workspace / "workflows" / "campaign-planning-workflow.yaml").is_file()
+        guide = subprocess.run(
+            [sys.executable, "-m", "wbo", "guide", "-w", str(workspace)],
+            cwd=root,
+            env=env,
+            check=True,
+            capture_output=True,
+        ).stdout.decode("utf-8")
+        assert "campaign-planning-workflow.yaml" in guide
+        assert "templates/report-numeric-check.yaml" in guide
+        assert "AGENTS.md" in guide
+        subprocess.run([sys.executable, "-m", "wbo", "query", "workspace", "-w", str(workspace)], cwd=root, env=env, check=True)
 
         # Verify zero-edit wbo plugin init scaffolding -> install -> workflow/metric validation
         scaffolded = root / "lucky-plugin"

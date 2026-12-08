@@ -2,7 +2,9 @@ from __future__ import annotations
 import argparse,json,sys
 from pathlib import Path
 from . import __version__
-from .assets import skill_update,detect_skill_targets,export_skills
+from .assets import _tree_hashes,skill_update,detect_skill_targets,export_skills
+from .filesystem import is_platform_metadata
+from .guide import render_guide
 from .ingest import ingest_source,ingest_pending
 from .source_registry import load_registry
 from .review import list_reviews,resolve_review
@@ -20,12 +22,14 @@ from .plugins import (
     set_plugin_enabled,
     validate_active_plugin_set,
 )
-from .runs import approve_step,finish_run,list_runs,record_step,start_run,show_run,anchor_runs
+from .runs import (
+    anchor_runs, approve_step, finish_run, list_runs, next_run_step, record_action_result,
+    record_step, show_run, start_run,
+)
 from .search import search_workspace
 from .validate import validate_workspace
 from .report_numeric import validate_report_manifest
 from .workflow import list_workflows,load_workflow
-from .util import sha256_file
 from .workspace import builtin_skills,init_workspace,resolve_workspace
 
 def _parser():
@@ -33,6 +37,8 @@ def _parser():
     parser.add_argument("--version",action="version",version=f"WBO {__version__}")
     commands=parser.add_subparsers(dest="command",required=True)
     item=commands.add_parser("init");item.add_argument("path");item.add_argument("--name");item.add_argument("--obsidian",action="store_true")
+    guide = commands.add_parser("guide", help="Show a read-only guide to the current workspace")
+    guide.add_argument("-w", "--workspace")
     for name in ("status","scan","validate"):
         commands.add_parser(name).add_argument("-w","--workspace")
     commands.choices["scan"].add_argument("--max-file-mb",type=int,default=100)
@@ -75,6 +81,17 @@ def _parser():
     runs=commands.add_parser("run");rs=runs.add_subparsers(dest="run_command",required=True)
     item=rs.add_parser("start");item.add_argument("workflow");item.add_argument("-w","--workspace");item.add_argument("-i","--input",action="append",default=[],metavar="KEY=VALUE");item.add_argument("--input-ref",action="append",default=[])
     item=rs.add_parser("step");item.add_argument("run_id");item.add_argument("step_id");item.add_argument("--status",required=True,choices=("started","completed","failed","skipped"));item.add_argument("-w","--workspace");item.add_argument("--summary",default="");item.add_argument("--output-ref",default="")
+    item = rs.add_parser("next")
+    item.add_argument("run_id")
+    item.add_argument("-w", "--workspace")
+    item = rs.add_parser("result")
+    item.add_argument("run_id")
+    item.add_argument("step_id")
+    item.add_argument("--attempt", required=True)
+    item.add_argument("--status", required=True, choices=("succeeded", "failed"))
+    item.add_argument("--summary", default="")
+    item.add_argument("--tool-receipt", default="")
+    item.add_argument("-w", "--workspace")
     item=rs.add_parser("approve");item.add_argument("run_id");item.add_argument("step_id");item.add_argument("--actor",required=True);item.add_argument("-w","--workspace")
     for command in ("show","resume"):
         item=rs.add_parser(command);item.add_argument("run_id");item.add_argument("-w","--workspace")
@@ -83,7 +100,21 @@ def _parser():
     item=rs.add_parser("anchor");item.add_argument("-w","--workspace")
     return parser
 
-def _emit(value):print(json.dumps(value,ensure_ascii=False,indent=2))
+def _write_utf8(text):
+    stream = getattr(sys.stdout, "buffer", None)
+    if stream is None:
+        sys.stdout.write(text)
+    else:
+        stream.write(text.encode("utf-8"))
+        stream.flush()
+
+
+def _emit(value, *, utf8=False):
+    payload = json.dumps(value, ensure_ascii=False, indent=2)
+    if utf8:
+        _write_utf8(payload + "\n")
+    else:
+        print(payload)
 def _compare_skills(builtin,installed):
     result=[]
     builtin_names={p.name for p in builtin.iterdir() if p.is_dir() and (p/"SKILL.md").is_file()}
@@ -94,9 +125,7 @@ def _compare_skills(builtin,installed):
             result.append({"name":name,"status":"local_only"});continue
         if not target.exists():
             result.append({"name":name,"status":"missing"});continue
-        def hashes(root):
-            return {p.relative_to(root).as_posix():sha256_file(p) for p in root.rglob("*") if p.is_file() and not p.is_symlink()}
-        a=hashes(source);b=hashes(target);changed=sorted(path for path in set(a)|set(b) if a.get(path)!=b.get(path))
+        a=_tree_hashes(source);b=_tree_hashes(target);changed=sorted(path for path in set(a)|set(b) if a.get(path)!=b.get(path))
         result.append({"name":name,"status":"current" if not changed else "modified","changed_files":changed})
     return {"skills":result,"summary":{"current":sum(x["status"]=="current" for x in result),"modified":sum(x["status"]=="modified" for x in result),"missing":sum(x["status"]=="missing" for x in result),"local_only":sum(x["status"]=="local_only" for x in result)}}
 
@@ -107,13 +136,17 @@ def main(argv=None):
         if args.command=="plugin" and args.plugin_command=="init":
             _emit(init_plugin(Path(args.destination),args.plugin_id,name=args.name,layer=args.layer,department=args.department));return 0
         if args.command=="skills" and args.skills_command=="targets":_emit(detect_skill_targets());return 0
+        if args.command == "guide":
+            workspace = resolve_workspace(args.workspace, allow_unconfigured=True)
+            _write_utf8(render_guide(workspace))
+            return 0
         workspace=resolve_workspace(getattr(args,"workspace",None))
         if args.command=="status":
             manifest=workspace/"manifests"/"sources.json"
             summary=json.loads(manifest.read_text(encoding="utf-8")).get("summary") if manifest.exists() else None
             skill_state=_compare_skills(builtin_skills(),workspace/"skills")
             drift_warnings=[{"path":"skills/"+x["name"],"message":"Built-in Skill differs from this package; run wbo skills check/update and wbo skills export --sync"} for x in skill_state["skills"] if x["status"] in {"modified","missing"}]
-            _emit({"warnings":drift_warnings,"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file()),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file()),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":len(list((workspace/"workflows").glob("*.yaml")))+len(list((workspace/"workflows").glob("*.yml"))),"plugins":list_plugins(workspace),"source_manifest":summary,"source_registry":{"sources":len(load_registry(workspace)["sources"]),"versions":sum(len(s["versions"]) for s in load_registry(workspace)["sources"])},"source_reviews":list_reviews(workspace)["summary"]});return 0
+            _emit({"warnings":drift_warnings,"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file() and not is_platform_metadata(p)),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file() and not is_platform_metadata(p)),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":sum(1 for pattern in ("*.yaml","*.yml") for p in (workspace/"workflows").glob(pattern) if not is_platform_metadata(p)),"plugins":list_plugins(workspace),"source_manifest":summary,"source_registry":{"sources":len(load_registry(workspace)["sources"]),"versions":sum(len(s["versions"]) for s in load_registry(workspace)["sources"])},"source_reviews":list_reviews(workspace)["summary"]});return 0
         if args.command=="scan":
             if args.max_file_mb<1:raise ValueError("--max-file-mb must be positive")
             _emit(scan_sources(workspace,args.max_file_mb,args.deep));return 0
@@ -200,13 +233,37 @@ def main(argv=None):
                     path_inputs=[x["id"] for x in definitions if x.get("type")=="path"]
                     if len(args.input_ref)!=1 or len(path_inputs)!=1 or path_inputs[0] in inputs:raise ValueError("Use -i KEY=VALUE for declared inputs")
                     inputs[path_inputs[0]]=args.input_ref[0]
-                _emit(start_run(workspace,args.workflow,inputs));return 0
-            if args.run_command=="step":_emit(record_step(workspace,args.run_id,args.step_id,args.status,args.summary,args.output_ref));return 0
+                result = start_run(workspace, args.workflow, inputs)
+                _emit(result, utf8=bool(result.get("action_protocol")))
+                return 0
+            if args.run_command == "step":
+                result = record_step(workspace, args.run_id, args.step_id, args.status, args.summary, args.output_ref)
+                _emit(result, utf8=bool(result.get("action_protocol")))
+                return 0
+            if args.run_command == "next":
+                result = next_run_step(workspace, args.run_id)
+                _emit(result, utf8=True)
+                return 1 if result["state"] == "blocked" else 0
+            if args.run_command == "result":
+                result = record_action_result(
+                    workspace, args.run_id, args.step_id, args.attempt, args.status,
+                    args.summary, args.tool_receipt,
+                )
+                _emit(result, utf8=True)
+                return 0 if result["outcome"] == "accepted" else 1
             if args.run_command=="approve":_emit(approve_step(workspace,args.run_id,args.step_id,args.actor));return 0
-            if args.run_command in {"show","resume"}:_emit(show_run(workspace,args.run_id));return 0
-            if args.run_command=="finish":_emit(finish_run(workspace,args.run_id,args.status,args.summary));return 0
+            if args.run_command in {"show", "resume"}:
+                result = show_run(workspace, args.run_id)
+                _emit(result, utf8=bool(result.get("action_protocol")))
+                return 0
+            if args.run_command == "finish":
+                result = finish_run(workspace, args.run_id, args.status, args.summary)
+                _emit(result, utf8=bool(result.get("action_protocol")))
+                return 0
             if args.run_command=="anchor":_emit(anchor_runs(workspace));return 0
-            _emit(list_runs(workspace));return 0
+            result = list_runs(workspace)
+            _emit(result, utf8=any(item["events"][0].get("action_protocol") for item in result))
+            return 0
     except Exception as exc:
         print(f"wbo: {exc}",file=sys.stderr);return 2
     return 2

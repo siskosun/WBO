@@ -1,6 +1,8 @@
 import re
 from datetime import date
 from urllib.parse import unquote
+from .assets import _tree_hashes
+from .filesystem import is_platform_metadata
 from .workflow import list_workflows
 from .source_registry import load_registry,verify_registry,verify_reference,find_source,find_version
 from .review import list_reviews
@@ -33,9 +35,7 @@ def _skill_drift(workspace):
         if not target.is_dir():
             warnings.append({'path':f'skills/{source.name}','message':'Built-in Skill is missing; run wbo skills update'})
             continue
-        def hashes(root):
-            return {p.relative_to(root).as_posix():sha256_file(p) for p in root.rglob('*') if p.is_file() and not p.is_symlink()}
-        if hashes(source)!=hashes(target):
+        if _tree_hashes(source)!=_tree_hashes(target):
             warnings.append({'path':f'skills/{source.name}','message':'Built-in Skill differs from the installed package; run wbo skills check/update and wbo skills export --sync'})
     return warnings
 def _normalized_locator(value):
@@ -150,7 +150,7 @@ def validate_workspace(workspace,check_secrets=False,deep=False):
     wiki=workspace/"wiki"
     if wiki.exists():
         for path in wiki.rglob("*.md"):
-            if path.is_symlink():continue
+            if path.is_symlink() or is_platform_metadata(path):continue
             text=path.read_text(encoding="utf-8",errors="replace")
             prose=FENCED_TILDES.sub("",FENCED_BACKTICKS.sub("",text))
             if WIKILINK.search(prose):warnings.append({"path":str(path.relative_to(workspace)),"message":"Obsidian wikilink syntax [[...]] is not checked for broken links; use standard relative Markdown links for validation."})
@@ -215,6 +215,7 @@ def validate_workspace(workspace,check_secrets=False,deep=False):
             report_manifests.extend(sorted(root.rglob("*.numeric.yaml")))
             report_manifests.extend(sorted(root.rglob("*.numeric.yml")))
     for manifest_path in report_manifests:
+        if is_platform_metadata(manifest_path):continue
         if manifest_path.is_symlink():
             errors.append({"path":str(manifest_path.relative_to(workspace)),"message":"symbolic-link report manifest is not allowed"})
             continue

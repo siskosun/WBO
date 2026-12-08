@@ -5,3 +5,4 @@ recursive-include templates *
 recursive-include examples *.yaml
 recursive-include vendor/knowledge-compiler/scripts *
 include vendor/knowledge-compiler/LICENSE
+global-exclude .DS_Store

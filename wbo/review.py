@@ -7,6 +7,7 @@ from datetime import datetime,timezone
 
 import yaml
 
+from .filesystem import is_platform_metadata
 from .source_registry import find_source,find_version,load_registry,reference,registry_path,verify_version
 from .util import atomic_write_text,file_lock,safe_path
 
@@ -28,7 +29,7 @@ def list_reviews(workspace):
     indexed={s["source_id"]:s for s in registry["sources"]}
     pending=[];historical=[];legacy=[];invalid=[];summaries=set()
     for path in sorted(safe_path(workspace,"wiki").rglob("*.md")):
-        if path.is_symlink() or not path.is_file():continue
+        if path.is_symlink() or not path.is_file() or is_platform_metadata(path):continue
         try:
             safe_path(workspace,path)
             data,body=read_note(path)
@@ -68,7 +69,7 @@ def list_reviews(workspace):
         root=safe_path(workspace,folder)
         if not root.exists() or root.is_symlink():continue
         for manifest_path in sorted(list(root.rglob("*.numeric.yaml"))+list(root.rglob("*.numeric.yml"))):
-            if manifest_path.is_symlink() or not manifest_path.is_file():continue
+            if manifest_path.is_symlink() or not manifest_path.is_file() or is_platform_metadata(manifest_path):continue
             try:
                 safe_path(workspace,manifest_path)
                 manifest=yaml.safe_load(manifest_path.read_text(encoding="utf-8"))

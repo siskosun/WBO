@@ -9,6 +9,8 @@ import tempfile
 import uuid
 from pathlib import Path
 
+from .filesystem import is_platform_metadata
+
 from .util import atomic_write_text,file_lock,safe_path,sha256_file
 from .resources import resource_path
 
@@ -21,7 +23,22 @@ def script_path(command):
     return path
 
 def run(command,args):
-    return subprocess.call([sys.executable,str(script_path(command)),*args],env={**os.environ,"PYTHONUTF8":"1"})
+    entry = ["-m", "wbo.kc"] if command == "query" else [str(script_path(command))]
+    return subprocess.call([sys.executable,*entry,*args],env={**os.environ,"PYTHONUTF8":"1"})
+
+
+def _query(args):
+    # Filter the pinned compiler's file collector before it ranks and limits hits.
+    sys.path.insert(0, str(script_path("query").parent))
+    import vault_query
+
+    collect = vault_query.iter_vault_markdown_files
+
+    def collect_notes(*args, **kwargs):
+        return [entry for entry in collect(*args, **kwargs) if not is_platform_metadata(entry[0])]
+
+    vault_query.iter_vault_markdown_files = collect_notes
+    return vault_query.main(args)
 
 def _protected(relative):
     p=Path(relative)
@@ -32,7 +49,7 @@ def _copy_wiki(workspace,vault):
     staged=vault/"wiki";staged.mkdir()
     baseline={}
     for path in sorted(wiki.rglob("*.md")):
-        if not path.is_file() or path.is_symlink():continue
+        if not path.is_file() or path.is_symlink() or is_platform_metadata(path):continue
         safe_path(workspace,path)
         relative=path.relative_to(wiki)
         destination=staged/relative;destination.parent.mkdir(parents=True,exist_ok=True)
@@ -60,7 +77,7 @@ def correct_workspace(workspace,fact,stale=None,target=None,replacement=None,app
         if "/" in target:
             path=safe_path(workspace,target)
             wiki=safe_path(workspace,"wiki")
-            if not path.is_relative_to(wiki) or _protected(path.relative_to(wiki)):
+            if not path.is_relative_to(wiki) or _protected(path.relative_to(wiki)) or is_platform_metadata(path):
                 raise ValueError("Correction target must be a non-protected note inside wiki/")
     runtime=safe_path(workspace,".wbo");runtime.mkdir(parents=True,exist_ok=True)
     with file_lock(runtime/"knowledge-write",timeout=timeout+30):
@@ -133,7 +150,7 @@ def lint_workspace(workspace,strict=False,strict_drift=False,timeout=300):
             if item.is_symlink():
                 raise ValueError(f"Symbolic link inside wiki/ is not allowed: {item.relative_to(workspace)}")
             safe_path(workspace,item)
-            if item.is_file():
+            if item.is_file() and not is_platform_metadata(item):
                 target=staged_wiki/item.relative_to(source)
                 target.parent.mkdir(parents=True,exist_ok=True)
                 shutil.copy2(item,target)
@@ -149,3 +166,7 @@ def lint_workspace(workspace,strict=False,strict_drift=False,timeout=300):
         if completed.stdout:sys.stdout.write(completed.stdout)
         if completed.stderr:sys.stderr.write(completed.stderr)
         return completed.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(_query(sys.argv[1:]))

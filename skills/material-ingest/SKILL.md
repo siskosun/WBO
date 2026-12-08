@@ -1,11 +1,25 @@
 ---
 name: material-ingest
-description: Ingest historical or new documents into a WBO workspace, preserve provenance, and compile source-linked knowledge.
+description: Register local files or explicit Feishu Docx and document Wiki links in a WBO workspace, preserve source versions, and create source-linked notes.
 metadata:
-  version: "1.3.0"
+  version: "1.4.0"
   min_wbo_version: "0.3.2"
 ---
 # Material Ingest
+
+## Feishu document registration
+
+When the user asks to register a Feishu Docx link or a Wiki link to a cloud document, resolve the private WBO workspace and use [the Feishu registration helper](scripts/register_feishu.py). Run it with the Python environment that runs WBO. Replace the link and workspace placeholders with the supplied values.
+
+```text
+python "<workspace>/skills/material-ingest/scripts/register_feishu.py" --doc "<Feishu URL>" -w "<workspace>"
+```
+
+The helper reads the whole document through `lark-cli` in the authorized user identity, then registers a local Markdown snapshot. Use its JSON receipt to report the `source_id`, `source_sha256`, `material_path`, Feishu revision and capture path. Keep the workspace private. If the CLI reports a read or access failure, surface the error and the missing access. A read-only summarization request uses the Feishu reader directly and leaves registration for explicit ingestion requests.
+
+Run wbo review list after a source update. Use the registered material path if the user also asks for source-linked notes. For Feishu Sheets, Base, or separately linked assets, select their own authorized export workflow and ingest the exported files.
+
+## Local material ingestion
 
 1. Resolve the workspace. Read purpose.md and index.md.
 2. Use only source paths explicitly supplied by the user or approved connectors.

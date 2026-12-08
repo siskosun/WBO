@@ -2,7 +2,7 @@
 name: workspace-manager
 description: Initialize, inspect, and organize a local Wanba Business OS workspace; export or update reusable Skills safely.
 metadata:
-  version: "1.3.0"
+  version: "1.4.0"
   min_wbo_version: "0.3.2"
 ---
 # Workspace Manager
@@ -12,7 +12,7 @@ Use the WBO CLI; do not create a server or copy private business data into the p
 ## Setup
 1. Install WBO from a clone with its Knowledge Compiler submodule initialized.
 2. Run wbo init <local-path> outside the public checkout. Initialization creates AGENTS.md and is additive; existing user files are preserved. Set WBO_WORKSPACE to the workspace absolute path or pass -w. Read the generated AGENTS.md.
-3. Run wbo status and wbo validate to inspect the workspace.
+3. Run `wbo guide` to discover available templates, workflows and policies in the selected workspace. For an older installation, use `wbo status` and `wbo workflows list` for inventory. Use `wbo validate` for the workspace validation pass.
 4. Use wbo skills targets and wbo skills export --auto --sync to preview client Skill synchronization. Select one destination via WBO_SKILLS_DIR if multiple clients are found, then use wbo skills export --auto --sync --apply after review. Explicit destination paths are also supported. Reload the client if required.
 
 ## Organization

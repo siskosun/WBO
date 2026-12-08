@@ -1,13 +1,18 @@
 from pathlib import Path
+import json
 import re
 import yaml
+
+from .filesystem import is_platform_metadata
 from .metrics import METRIC_ID_RE
+from .step_artifacts import artifact_spec_errors
 from .util import safe_path
 
-ALLOWED={"skill","agent_task","user_approval","local_script","tool_call","output"}
+ALLOWED={"skill","agent_task","user_approval","local_script","tool_call","output","action"}
 INPUT_TYPES={"text","path","number","boolean","json","secret"}
 IDENTIFIER=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,100}$")
 SKILL_REF=re.compile(r"^(?:[a-z][a-z0-9-]{1,31}:)?[A-Za-z0-9][A-Za-z0-9_-]{0,100}$")
+TOOL_REF=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 PLACEHOLDERS={"{{run_id}}","{{run_id_short}}","{{date}}"}
 REPORT_OUTPUT_SUFFIXES=(".md",".markdown",".txt",".docx",".pptx",".pdf",".xlsx")
 
@@ -32,6 +37,76 @@ def load_workflow(path:Path):
     if not isinstance(data,dict):raise ValueError("Workflow must be a YAML mapping")
     return data
 
+def is_action_json_value(value):
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        encoded.encode("utf-8")
+        return json.loads(encoded) == value
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+
+def _action_errors(step, input_types, earlier_actions):
+    errors = []
+    artifacts = step.get("artifacts")
+    unexpected = set(step) - {"id", "type", "required", "executor", "args", "artifacts"}
+    if unexpected:
+        errors.append(f"unknown action fields: {', '.join(sorted(map(str, unexpected)))}")
+    if step.get("required", True) is not True:
+        errors.append("action steps must be required")
+
+    executor = step.get("executor")
+    kind = executor.get("kind") if isinstance(executor, dict) else None
+    if kind == "tool":
+        name = executor.get("name")
+        if set(executor) != {"kind", "name"} or not isinstance(name, str) or not TOOL_REF.fullmatch(name):
+            errors.append("tool executor requires a tool identifier in name")
+    elif kind == "agent":
+        instruction = executor.get("instruction")
+        if set(executor) != {"kind", "instruction"} or not isinstance(instruction, str) or not instruction.strip():
+            errors.append("agent executor requires a non-empty instruction")
+    else:
+        errors.append("executor kind must be tool or agent")
+
+    args = step.get("args", {})
+    if not isinstance(args, dict):
+        errors.append("args must be a mapping")
+    else:
+        for name, ref in args.items():
+            if not isinstance(name, str) or not IDENTIFIER.fullmatch(name):
+                errors.append("invalid action argument name")
+                continue
+            if not isinstance(ref, dict) or len(ref) != 1:
+                errors.append(f"argument {name} must use exactly one input, artifact or literal reference")
+                continue
+            selector, value = next(iter(ref.items()))
+            if selector == "input":
+                if not isinstance(value, str) or value not in input_types or input_types[value] == "secret":
+                    errors.append(f"argument {name} must refer to a declared non-secret input")
+            elif selector == "artifact":
+                producer, _, artifact = value.partition(".") if isinstance(value, str) else ("", "", "")
+                if artifact not in earlier_actions.get(producer, set()):
+                    errors.append(f"argument {name} must refer to a declared artifact of an earlier action")
+            elif selector == "literal":
+                if not is_action_json_value(value):
+                    errors.append(f"argument {name} literal must be JSON with string object keys")
+            else:
+                errors.append(f"argument {name} has an unknown reference selector")
+
+    if not isinstance(artifacts, dict) or not artifacts:
+        errors.append("action requires a non-empty artifacts mapping")
+        return errors, set()
+
+    names = set()
+    for name, spec in artifacts.items():
+        if not isinstance(name, str) or not IDENTIFIER.fullmatch(name):
+            errors.append("invalid artifact name")
+            continue
+        names.add(name)
+        errors.extend(f"artifact {name}: {error}" for error in artifact_spec_errors(spec, input_types))
+    return errors, names
+
+
 def validate_workflow(data,workspace=None,*,plugin_id=None,workspace_policy=None):
     errors=[]
     if workspace is not None and workspace_policy is None:
@@ -51,6 +126,7 @@ def validate_workflow(data,workspace=None,*,plugin_id=None,workspace_policy=None
     inputs=data.get("inputs",[])
     if not isinstance(inputs,list):errors.append("inputs must be a list");inputs=[]
     seen=set()
+    input_types = {}
     for i,item in enumerate(inputs,1):
         if not isinstance(item,dict):errors.append(f"Input {i} must be a mapping");continue
         ident=item.get("id")
@@ -60,9 +136,13 @@ def validate_workflow(data,workspace=None,*,plugin_id=None,workspace_policy=None
         if not isinstance(item.get("type","text"),str) or item.get("type","text") not in INPUT_TYPES:errors.append(f"Input {i} unsupported type")
         if "required" in item and not isinstance(item["required"],bool):errors.append(f"Input {i} required must be boolean")
         if item.get("type")=="secret" and "default" in item:errors.append(f"Input {i}: secret defaults are forbidden")
+        input_type = item.get("type", "text")
+        if isinstance(ident, str) and isinstance(input_type, str) and input_type in INPUT_TYPES:
+            input_types[ident] = input_type
     steps=data.get("steps")
     if not isinstance(steps,list) or not steps:return errors+["steps must be a non-empty list"]
     seen=set()
+    earlier_actions = {}
     for i,step in enumerate(steps,1):
         if not isinstance(step,dict):errors.append(f"Step {i} must be a mapping");continue
         sid=step.get("id");kind=step.get("type")
@@ -70,6 +150,12 @@ def validate_workflow(data,workspace=None,*,plugin_id=None,workspace_policy=None
         else:seen.add(sid)
         if not isinstance(kind,str) or kind not in ALLOWED:errors.append(f"Step {i} unsupported type: {kind}");continue
         if "required" in step and not isinstance(step["required"],bool):errors.append(f"Step {i} required must be boolean")
+        if kind == "action":
+            action_errors, artifact_names = _action_errors(step, input_types, earlier_actions)
+            errors.extend(f"Step {i} {error}" for error in action_errors)
+            if isinstance(sid, str):
+                earlier_actions[sid] = artifact_names
+            continue
         required={"skill":("name","task"),"agent_task":("instruction",),"user_approval":("prompt",),"local_script":("path",),"tool_call":("tool",),"output":("path",)}[kind]
         if kind=="user_approval":
             if "risk_level" in step and (not isinstance(step["risk_level"],str) or step["risk_level"] not in {"low","medium","high","critical"}):errors.append(f"Step {i} user_approval risk_level must be low, medium, high or critical")
@@ -150,6 +236,7 @@ def list_workflows(workspace):
     if root.is_symlink():return [{"id":"INVALID","name":"Unsafe workflow directory","path":"workflows","ok":False,"errors":["Workflow directory must not be a symbolic link"]}]
     if root.exists():
         for path in sorted(list(root.rglob("*.yaml"))+list(root.rglob("*.yml"))):
+            if is_platform_metadata(path):continue
             try:
                 safe_path(workspace,path)
                 data=load_workflow(path);errors=validate_workflow(data,workspace)
@@ -161,6 +248,7 @@ def list_workflows(workspace):
             wf_dir=safe_path(snap,manifest["exports"]["workflows_dir"])
             if not wf_dir.exists():continue
             for path in sorted(list(wf_dir.rglob("*.yaml"))+list(wf_dir.rglob("*.yml"))):
+                if is_platform_metadata(path):continue
                 rel=f"{pid}:{path.relative_to(wf_dir).as_posix()}"
                 try:
                     safe_path(snap,path)

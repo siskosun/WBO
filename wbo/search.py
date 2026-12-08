@@ -2,6 +2,7 @@ import math,re
 from collections import Counter
 import yaml
 
+from .filesystem import is_platform_metadata
 from .review import list_reviews
 from .source_registry import load_registry
 
@@ -66,7 +67,7 @@ def search_workspace(workspace,query,top_k=10,scope="all"):
         root=workspace/folder
         if not root.exists() or root.is_symlink():continue
         for path in list(root.rglob("*.md"))+list(root.rglob("*.yaml"))+list(root.rglob("*.yml")):
-            if path.is_file() and not path.is_symlink():
+            if path.is_file() and not path.is_symlink() and not is_platform_metadata(path):
                 text=path.read_text(encoding="utf-8",errors="replace")
                 body=_body(text) if path.suffix.lower()==".md" else text
                 counts,title=_weighted_terms(path,text,body)
@@ -82,7 +83,7 @@ def search_workspace(workspace,query,top_k=10,scope="all"):
                 proot=snap/manifest["exports"][export_key]
                 if not proot.exists() or proot.is_symlink():continue
                 for path in list(proot.rglob("*.md"))+list(proot.rglob("*.yaml"))+list(proot.rglob("*.yml")):
-                    if path.is_file() and not path.is_symlink():
+                    if path.is_file() and not path.is_symlink() and not is_platform_metadata(path):
                         text=path.read_text(encoding="utf-8",errors="replace")
                         body=_body(text) if path.suffix.lower()==".md" else text
                         counts,title=_weighted_terms(path,text,body)

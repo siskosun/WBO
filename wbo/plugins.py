@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 from . import __version__
+from .filesystem import ignore_platform_metadata, is_platform_metadata
 from .metrics import _load_metrics_from_dir, load_metrics_catalog
 from .util import atomic_write_text, file_lock, safe_path, sha256_file, write_json
 
@@ -61,7 +62,7 @@ def plugin_snapshot_dir(workspace: Path, plugin_id: str, version: str) -> Path:
     return safe_path(workspace, f".wbo/plugins/{plugin_id}/{version}")
 
 
-def compute_tree_sha256(root: Path) -> str:
+def compute_tree_sha256(root: Path, *, include_platform_metadata: bool = False) -> str:
     root = Path(root)
     if not root.is_dir() or root.is_symlink():
         raise ValueError(f"Plugin directory is missing or symbolic link: {root}")
@@ -69,7 +70,7 @@ def compute_tree_sha256(root: Path) -> str:
     for item in root.rglob("*"):
         if item.is_symlink():
             raise ValueError(f"Symbolic link is not allowed in plugin tree: {item}")
-        if item.is_file():
+        if item.is_file() and (include_platform_metadata or not is_platform_metadata(item)):
             rel = item.relative_to(root).as_posix()
             entries.append((rel, sha256_file(item)))
     if not entries:
@@ -78,6 +79,11 @@ def compute_tree_sha256(root: Path) -> str:
     for rel, fsha in sorted(entries):
         digest.update(f"{rel}\0{fsha}\n".encode("utf-8"))
     return digest.hexdigest()
+
+
+def _matches_tree_hash(root: Path, expected: str, asset_hash: str) -> bool:
+    # Old locks may still include platform metadata in their full-tree hash.
+    return expected == asset_hash or expected == compute_tree_sha256(root, include_platform_metadata=True)
 
 
 def parse_plugin_manifest(plugin_root: Path) -> dict:
@@ -396,7 +402,7 @@ def validate_active_plugin_set(
                 errors.append(f"Plugin {pid}@{active_ver} snapshot directory is missing")
                 continue
             actual_tree = compute_tree_sha256(snap)
-            if actual_tree != ver_info.get("tree_sha256"):
+            if not _matches_tree_hash(snap, ver_info.get("tree_sha256"), actual_tree):
                 errors.append(
                     f"Plugin {pid}@{active_ver} integrity hash mismatch (expected {ver_info.get('tree_sha256')}, got {actual_tree})"
                 )
@@ -513,7 +519,10 @@ def validate_active_plugin_set(
 
 def install_plugin(workspace: Path, source_path: str | Path, *, activate: bool = True) -> dict:
     workspace = Path(workspace).resolve()
-    src = Path(source_path).expanduser().resolve()
+    source = Path(source_path).expanduser()
+    if source.is_symlink():
+        raise ValueError(f"Plugin root must not be a symbolic link: {source}")
+    src = source.resolve()
     manifest = parse_plugin_manifest(src)
     pid = manifest["id"]
     ver = manifest["version"]
@@ -526,14 +535,17 @@ def install_plugin(workspace: Path, source_path: str | Path, *, activate: bool =
         if existing_record and existing_record["layer"] != manifest["layer"]:
             raise ValueError(f"Cannot change plugin {pid!r} layer from {existing_record['layer']!r} to {manifest['layer']!r}")
 
-        already_copied = False
-        if dest.exists():
+        version_record = existing_record["versions"].get(ver) if existing_record else None
+        pinned_hash = version_record["tree_sha256"] if version_record is not None else src_hash
+        already_copied = dest.exists()
+        if already_copied:
             dest_hash = compute_tree_sha256(dest)
-            if dest_hash != src_hash:
+            if dest_hash != src_hash or not _matches_tree_hash(dest, pinned_hash, dest_hash):
                 raise ValueError(
                     f"Immutable plugin snapshot {pid}@{ver} already exists with a different tree_sha256; bump version in plugin.yaml"
                 )
-            already_copied = True
+        elif not _matches_tree_hash(src, pinned_hash, src_hash):
+            raise ValueError(f"Plugin {pid}@{ver} source does not match its stored tree_sha256")
 
         candidate = copy.deepcopy(lock)
         entry = candidate["plugins"].setdefault(
@@ -547,7 +559,7 @@ def install_plugin(workspace: Path, source_path: str | Path, *, activate: bool =
             },
         )
         entry["versions"][ver] = {
-            "tree_sha256": src_hash,
+            "tree_sha256": pinned_hash,
             "installed_at": entry["versions"].get(ver, {}).get("installed_at", _now()),
             "manifest": manifest,
         }
@@ -559,11 +571,17 @@ def install_plugin(workspace: Path, source_path: str | Path, *, activate: bool =
         if not already_copied:
             dest.parent.mkdir(parents=True, exist_ok=True)
             stage = dest.parent / f".stage-{ver}-{uuid.uuid4().hex[:8]}"
-            shutil.copytree(src, stage)
-            if compute_tree_sha256(stage) != src_hash:
-                shutil.rmtree(stage, ignore_errors=True)
-                raise ValueError("Plugin contents changed while staging snapshot")
-            stage.rename(dest)
+            # Restoring a missing legacy snapshot may require its old full tree.
+            ignore = ignore_platform_metadata if pinned_hash == src_hash else None
+            try:
+                shutil.copytree(src, stage, symlinks=True, ignore=ignore)
+                stage_hash = compute_tree_sha256(stage)
+                if stage_hash != src_hash or not _matches_tree_hash(stage, pinned_hash, stage_hash):
+                    raise ValueError("Plugin contents changed while staging snapshot")
+                stage.rename(dest)
+            finally:
+                if stage.exists():
+                    shutil.rmtree(stage, ignore_errors=True)
 
         try:
             # During bootstrap, allow installing one required plugin before remaining policy plugins are installed,
@@ -592,7 +610,7 @@ def install_plugin(workspace: Path, source_path: str | Path, *, activate: bool =
         "id": pid,
         "version": ver,
         "layer": manifest["layer"],
-        "tree_sha256": src_hash,
+        "tree_sha256": pinned_hash,
         "enabled": candidate["plugins"][pid]["enabled"],
         "active_version": candidate["plugins"][pid]["active_version"],
         "workspace_policy_satisfied": full_check["ok"],
@@ -941,13 +959,13 @@ def resolve_workflow_file(workspace: Path, workflow_ref: str) -> tuple[Path, str
     workspace = Path(workspace).resolve()
     if ":" in workflow_ref:
         pid, rel = workflow_ref.split(":", 1)
-        if not PLUGIN_ID_RE.fullmatch(pid) or not rel or Path(rel).is_absolute():
+        if not PLUGIN_ID_RE.fullmatch(pid) or not rel or ":" in rel or Path(rel).is_absolute():
             raise ValueError(f"Invalid namespaced Workflow reference: {workflow_ref!r}")
         for active_id, _, snap, manifest, _ in iter_active_plugins(workspace):
             if active_id == pid:
                 wf_root = safe_path(snap, manifest["exports"]["workflows_dir"])
                 candidate = safe_path(wf_root, rel)
-                if candidate.is_file():
+                if candidate.is_file() and not is_platform_metadata(candidate.resolve()):
                     norm_rel = candidate.relative_to(wf_root).as_posix()
                     return candidate, pid, f"{pid}:{norm_rel}"
                 raise ValueError(f"Workflow {rel!r} not found in plugin {pid!r}")
@@ -955,6 +973,6 @@ def resolve_workflow_file(workspace: Path, workflow_ref: str) -> tuple[Path, str
 
     wf_root = safe_path(workspace, "workflows")
     candidate = safe_path(wf_root, workflow_ref)
-    if not candidate.is_file():
+    if not candidate.is_file() or is_platform_metadata(candidate.resolve()):
         raise ValueError("Workflow must be an existing file under workflows/ or <plugin_id>:<workflow.yaml>.")
     return candidate, None, candidate.relative_to(workspace).as_posix()

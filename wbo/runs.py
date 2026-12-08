@@ -3,12 +3,15 @@ from __future__ import annotations
 import hashlib,json,math,os,re,shutil,sys,uuid
 from datetime import datetime,timezone
 from functools import wraps
+from unicodedata import normalize
 import yaml
 from .util import atomic_write_text,file_lock,safe_path,sha256_file,write_json
 from .metrics import load_metrics_catalog
 from .plugins import disabled_plugin_ids, load_workspace_policy, lock_path, resolve_skill_dir, resolve_workflow_file, validate_active_plugin_set
+from .filesystem import ignore_platform_metadata
 from .report_numeric import validate_report_manifest
-from .workflow import declared_numeric_manifest, is_report_output, load_workflow, validate_workflow
+from .step_artifacts import action_input_names, artifact_issue, issue, publish_artifacts, stage_descriptors
+from .workflow import declared_numeric_manifest, is_action_json_value, is_report_output, load_workflow, validate_workflow
 
 def _now():return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 def _events_path(workspace):
@@ -25,7 +28,7 @@ def _read_events(workspace):
     path=_events_path(workspace)
     if not path.exists():return []
     events=[];previous="0"*64;chained=False
-    for number,line in enumerate(path.read_text(encoding="utf-8").splitlines(),1):
+    for number,line in enumerate(path.read_text(encoding="utf-8").split("\n"),1):
         if not line.strip():continue
         try:event=json.loads(line)
         except json.JSONDecodeError as exc:raise ValueError(f"Corrupt run log at line {number}") from exc
@@ -110,6 +113,18 @@ def _numeric_manifest_path(workspace,declared,run_id):
     if not requested.name.endswith((".numeric.yaml",".numeric.yml")):
         raise ValueError("Numeric manifest must end with .numeric.yaml or .numeric.yml")
     return safe_path(workspace,requested)
+def _claim_run_path(claimed, path, kind):
+    # Reject filenames that alias on case-insensitive or normalization-insensitive volumes.
+    if ":" in path:
+        raise ValueError(f"Resolved {kind} path contains a colon: {path!r}")
+    if any(part.endswith((".", " ")) for part in path.split("/")):
+        raise ValueError(f"Resolved {kind} path contains a component ending in a dot or space: {path!r}")
+    key = normalize("NFC", normalize("NFC", path).casefold())
+    if key in claimed:
+        raise ValueError(f"Duplicate resolved {kind} path: {path!r} conflicts with {claimed[key]!r}")
+    claimed[key] = path
+
+
 def _typed_value(value,kind):
     if kind=="text":return str(value)
     if kind=="number":
@@ -142,6 +157,7 @@ def start_run(workspace,workflow_ref,inputs=None):
     run_dir.mkdir(parents=True,exist_ok=False)
     resolved={};hashes={};snapshots={};source_paths={};scripts={};outputs={};numeric_manifests={};plugin_assets={}
     numeric_requirements = {}
+    claimed_paths = {}
     try:
         for name,item in definitions.items():
             if name not in supplied and "default" not in item:
@@ -164,14 +180,20 @@ def start_run(workspace,workflow_ref,inputs=None):
                 resolved[name]={"redacted":True,"environment_variable":env}
             else:resolved[name]=_typed_value(value,kind)
         for step in data["steps"]:
+            if step["type"] == "action":
+                for name in sorted(action_input_names(step)):
+                    if name not in resolved:
+                        raise ValueError(f"Missing action input: {name}")
+                    if not is_action_json_value(resolved[name]):
+                        raise ValueError(f"Action input {name!r} must be JSON with string object keys.")
             if step["type"]=="output":
                 path=_output_path(workspace,step["path"],rid).relative_to(workspace).as_posix()
-                if path in outputs.values():raise ValueError("Duplicate resolved output path")
+                _claim_run_path(claimed_paths, path, "output")
                 outputs[step["id"]]=path
                 declared_manifest=declared_numeric_manifest(step)
                 if declared_manifest is not None:
                     mpath=_numeric_manifest_path(workspace,declared_manifest,rid).relative_to(workspace).as_posix()
-                    if mpath in numeric_manifests.values():raise ValueError("Duplicate resolved numeric manifest path")
+                    _claim_run_path(claimed_paths, mpath, "numeric manifest")
                     numeric_manifests[step["id"]]=mpath
                     required_ids = step.get("required_metric_ids", [])
                     if required_ids or (workspace_policy["require_authoritative_metrics_for_outputs"] and is_report_output(step)):
@@ -184,7 +206,7 @@ def start_run(workspace,workflow_ref,inputs=None):
                     archived_skill=run_dir/"plugin-assets"/spid/"skills"/sdir.name
                     if not archived_skill.exists():
                         archived_skill.parent.mkdir(parents=True,exist_ok=True)
-                        shutil.copytree(sdir,archived_skill)
+                        shutil.copytree(sdir,archived_skill,ignore=ignore_platform_metadata)
                     for item_file in sorted(archived_skill.rglob("*")):
                         if item_file.is_file():
                             plugin_assets[item_file.relative_to(workspace).as_posix()]=sha256_file(item_file)
@@ -211,6 +233,8 @@ def start_run(workspace,workflow_ref,inputs=None):
             raise ValueError("Plugin versions changed while snapshotting the run. Start it again.")
         snapshot=run_dir/"workflow.yaml";atomic_write_text(snapshot,yaml.safe_dump(data,allow_unicode=True,sort_keys=False))
         event={"at":_now(),"event":"run_started","run_id":rid,"workflow_id":data["id"],"workflow_version":str(data["version"]),"workflow_path":wf_display_ref,"workflow_plugin":wf_plugin_id,"snapshot_path":snapshot.relative_to(workspace).as_posix(),"workflow_sha256":sha256_file(snapshot),"inputs":resolved,"input_source_paths":source_paths,"input_snapshots":snapshots,"input_sha256":hashes,"script_sha256":scripts,"resolved_outputs":outputs,"resolved_numeric_manifests":numeric_manifests,"active_plugins":plugin_state["active_plugins"],"plugins_lock_sha256":plugins_lock_sha,"plugin_asset_sha256":plugin_assets}
+        if any(step["type"] == "action" for step in data["steps"]):
+            event["action_protocol"] = 1
         if numeric_requirements:
             event["numeric_requirements"] = numeric_requirements
         if disabled_metrics:
@@ -239,6 +263,158 @@ def approve_step(workspace,run_id,step_id,actor):
     if input().strip()!=challenge:raise ValueError("Approval not recorded")
     return _append(workspace,{"at":_now(),"event":"approval_granted","run_id":run_id,"step_id":step_id,"actor":actor,"confirmation_method":"interactive-terminal","step_start_sha256":attempt,"risk_level":risk_level,"impact":impact})
 
+class ActionInputError(ValueError):
+    def __init__(self, problem):
+        self.problem = problem
+        super().__init__(problem["message"])
+
+
+def _action_arguments(workspace, start, step, latest):
+    args = {}
+    dependencies = {}
+    for name, ref in step.get("args", {}).items():
+        if "input" in ref:
+            args[name] = start["inputs"][ref["input"]]
+        elif "literal" in ref:
+            args[name] = ref["literal"]
+        else:
+            producer, artifact_name = ref["artifact"].split(".")
+            upstream = latest.get(producer, {})
+            receipt = upstream.get("action_result", {})
+            artifact = receipt.get("artifacts", {}).get(artifact_name)
+            if upstream.get("status") != "completed" or receipt.get("outcome") != "accepted" or not artifact:
+                raise ActionInputError(issue("ARTIFACT_UNAVAILABLE", f"Artifact {ref['artifact']!r} has no accepted result.", artifact=ref["artifact"]))
+            problem = artifact_issue(workspace, start["run_id"], artifact)
+            if problem:
+                raise ActionInputError(problem)
+            args[name] = artifact
+            dependencies[name] = artifact
+    return args, dependencies
+
+
+def _action_descriptor(run_id, step, args, started=None):
+    attempt_index = started["attempt_index"] if started else None
+    result = {
+        "executor": step["executor"],
+        "args": args,
+        "artifacts": stage_descriptors(run_id, step, attempt_index),
+    }
+    if started:
+        result["attempt"] = started["event_sha256"]
+    return result
+
+
+def _pending_step(steps, latest):
+    return next((step for step in steps if latest.get(step["id"], {}).get("status") not in {"completed", "skipped"}), None)
+
+
+@_locked
+def next_run_step(workspace, run_id):
+    events = _run_events(workspace, run_id)
+    start = events[0]
+    data = _load_snapshot(workspace, start)
+    finished = next((event for event in events if event["event"] == "run_finished"), None)
+    if finished:
+        return {"run_id": run_id, "step_id": None, "state": "finished", "status": finished["status"]}
+
+    latest = _latest(events)
+    step = _pending_step(data["steps"], latest)
+    if step is None:
+        return {"run_id": run_id, "step_id": None, "state": "ready_to_finish"}
+
+    last = latest.get(step["id"], {})
+    state = last.get("status", "ready")
+    result = {"run_id": run_id, "step_id": step["id"], "step_type": step["type"], "state": state}
+    if step["type"] == "user_approval" and state == "started":
+        if not any(
+            event["event"] == "approval_granted"
+            and event.get("step_id") == step["id"]
+            and event.get("step_start_sha256") == last["event_sha256"]
+            for event in events
+        ):
+            result["state"] = "waiting_approval"
+    if step["type"] == "action":
+        try:
+            args, _ = _action_arguments(workspace, start, step, latest)
+        except ActionInputError as exc:
+            return {**result, "state": "blocked", "issues": [exc.problem]}
+        started = last if state == "started" else None
+        result.update(_action_descriptor(run_id, step, args, started))
+        if state == "failed":
+            result["issues"] = last["action_result"]["issues"]
+    return result
+
+
+def _action_reply(run_id, step_id, attempt, artifacts, problems):
+    return {
+        "run_id": run_id,
+        "step_id": step_id,
+        "attempt": attempt,
+        "outcome": "rejected" if problems else "accepted",
+        "artifacts": artifacts,
+        "issues": problems,
+    }
+
+
+@_locked
+def record_action_result(workspace, run_id, step_id, attempt, status, summary="", tool_receipt=""):
+    if status not in {"succeeded", "failed"}:
+        raise ValueError("Invalid action result status.")
+    if not isinstance(attempt, str) or not re.fullmatch(r"[0-9a-f]{64}", attempt):
+        raise ValueError("Invalid action attempt.")
+    if len(tool_receipt) > 256:
+        raise ValueError("Tool receipt must be a short identifier.")
+
+    events = _run_events(workspace, run_id)
+    start = events[0]
+    data = _load_snapshot(workspace, start)
+    step = next((item for item in data["steps"] if item["id"] == step_id), None)
+    if step is None or step["type"] != "action":
+        raise ValueError("Action result requires an action step.")
+
+    latest = _latest(events)
+    last = latest.get(step_id, {})
+    stored = last.get("action_result")
+    if stored and stored["attempt"] == attempt:
+        return stored
+    if last.get("status") != "started" or last.get("event_sha256") != attempt:
+        return _action_reply(run_id, step_id, attempt, {}, [issue("STALE_ATTEMPT", "Start the action again or query its active attempt.")])
+    _active(events)
+
+    artifacts = {}
+    dependencies = {}
+    if status == "failed":
+        problems = [issue("EXECUTION_FAILED", summary[:2000] or "The Agent host reported that execution failed.")]
+    else:
+        try:
+            _, dependencies = _action_arguments(workspace, start, step, latest)
+        except ActionInputError as exc:
+            problems = [exc.problem]
+        else:
+            artifacts, problems = publish_artifacts(workspace, run_id, step, last["attempt_index"], start["inputs"], dependencies)
+    result = _action_reply(run_id, step_id, attempt, artifacts, problems)
+    if tool_receipt:
+        result["tool_receipt"] = tool_receipt
+    if dependencies:
+        result["input_artifacts"] = {
+            name: {"artifact_id": artifact["artifact_id"], "sha256": artifact["sha256"]}
+            for name, artifact in dependencies.items()
+        }
+
+    event = {
+        "at": _now(),
+        "event": "step",
+        "run_id": run_id,
+        "step_id": step_id,
+        "status": "failed" if problems else "completed",
+        "action_result": result,
+    }
+    if summary:
+        event["summary"] = summary[:2000]
+    _append(workspace, event)
+    return result
+
+
 @_locked
 def record_step(workspace,run_id,step_id,status,summary="",output_ref=""):
     if status not in {"started","completed","failed","skipped"}:raise ValueError("Invalid step status.")
@@ -246,6 +422,9 @@ def record_step(workspace,run_id,step_id,status,summary="",output_ref=""):
     index=next((i for i,s in enumerate(steps) if s["id"]==step_id),None)
     if index is None:raise ValueError(f"Unknown workflow step: {step_id}")
     step=steps[index];latest=_latest(events);last=latest.get(step_id,{}).get("status")
+    is_action = step["type"] == "action"
+    if is_action and (status != "started" or output_ref):
+        raise ValueError("Use wbo run result to close an action attempt.")
     if last in {"completed","skipped"}:raise ValueError(f"Step already terminal: {step_id}")
     if status=="started":
         if last=="started":raise ValueError("Step already started")
@@ -254,7 +433,14 @@ def record_step(workspace,run_id,step_id,status,summary="",output_ref=""):
     if status=="skipped" and (step.get("required",True) or step["type"]=="user_approval"):raise ValueError("Required or approval step cannot be skipped")
     if status=="completed" and step["type"]=="user_approval" and not any(e.get("event")=="approval_granted" and e.get("step_id")==step_id and e.get("step_start_sha256")==latest[step_id]["event_sha256"] for e in events):raise ValueError("No recorded interactive human approval for this attempt")
     event={"at":_now(),"event":"step","run_id":run_id,"step_id":step_id,"status":status}
+    if events[0].get("action_protocol"):
+        event["action_protocol"] = events[0]["action_protocol"]
     if summary:event["summary"]=summary[:2000]
+    if is_action:
+        args, _ = _action_arguments(workspace, events[0], step, latest)
+        event["attempt_index"] = len(events)
+        started = _append(workspace, event)
+        return {**started, **_action_descriptor(run_id, step, args, started)}
     if step["type"]=="output" and status=="completed":
         expected=events[0]["resolved_outputs"][step_id]
         if output_ref and safe_path(workspace,output_ref)!=safe_path(workspace,expected):raise ValueError("Output reference does not match resolved output")
@@ -286,6 +472,15 @@ def finish_run(workspace,run_id,status,summary=""):
         numeric_requirements = start.get("numeric_requirements", {})
         for step in data["steps"]:
             e=latest[step["id"]]
+            if step["type"] == "action":
+                receipt = e.get("action_result", {})
+                artifacts = receipt.get("artifacts", {})
+                if e["status"] != "completed" or receipt.get("outcome") != "accepted" or set(artifacts) != set(step["artifacts"]):
+                    raise ValueError(f"Action {step['id']!r} has no accepted result.")
+                for artifact in artifacts.values():
+                    problem = artifact_issue(workspace, run_id, artifact)
+                    if problem:
+                        raise ActionInputError(problem)
             if step["type"]=="output" and e["status"]=="completed" and not e.get("output_sha256"):raise ValueError("Output not recorded")
             if e.get("output_sha256") and e["status"]=="completed":
                 path=safe_path(workspace,e["output_ref"])
@@ -330,6 +525,8 @@ def finish_run(workspace,run_id,status,summary=""):
                 if requirements:
                     numeric_verifications[step["id"]]["required_metric_ids"] = requirements["required_metric_ids"]
     event={"at":_now(),"event":"run_finished","run_id":run_id,"status":status}
+    if events[0].get("action_protocol"):
+        event["action_protocol"] = events[0]["action_protocol"]
     if numeric_verifications:event["numeric_verifications"]=numeric_verifications
     if summary:event["summary"]=summary[:4000]
     return _append(workspace,event)
@@ -339,7 +536,13 @@ def show_run(workspace,run_id):
     events=_run_events(workspace,run_id);start=events[0]
     data=_load_snapshot(workspace,start);latest=_latest(events)
     finish=next((e for e in events if e.get("event")=="run_finished"),None)
-    return {**start,"status":finish["status"] if finish else "running","next_step":None if finish else next((s["id"] for s in data["steps"] if latest.get(s["id"],{}).get("status") not in {"completed","skipped"}),None),"events":events}
+    pending = None if finish else _pending_step(data["steps"], latest)
+    return {
+        **start,
+        "status": finish["status"] if finish else "running",
+        "next_step": pending["id"] if pending else None,
+        "events": events,
+    }
 
 @_locked
 def list_runs(workspace):

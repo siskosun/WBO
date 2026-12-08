@@ -22,9 +22,71 @@ Workflow YAML lives under workflows/ and requires id, name, version, description
 - user_approval: explicit human approval prompt.
 - local_script: workspace-relative script path.
 - tool_call: named tool available to the Agent.
+- action: host-executed tool or Agent instruction that declares and validates its artifacts before the next step.
 - output: workspace-relative output path.
 
 WBO validates workflow definitions and records hash-chained execution events. Inputs can be text, number, boolean, JSON, path or secret; required values must be supplied. At run start WBO freezes the definition and path inputs, records script hashes and resolves per-run output locations under outputs/runs/. The AI Agent interprets the workflow; WBO does not execute arbitrary YAML commands. Use `wbo run anchor` to export the current chain tip; periodically commit that checkpoint to a Git-tracked private audit file. The hash chain itself is unkeyed and is not tamper-proof without an external checkpoint.
+
+### Action steps and artifact handoff
+
+An `action` declares an `executor`, optional `args`, and one or more required, named `artifacts`. The executor is either `{kind: tool, name: authorized.tool}` or `{kind: agent, instruction: ...}`. The host interprets the instruction or calls the authorized tool. Arguments use `{input: NAME}`, `{artifact: STEP.ARTIFACT}`, or `{literal: JSON_VALUE}`. A path input points to its frozen snapshot. Artifact arguments resolve to the accepted file in the same run and carry `artifact_id`, `path`, `format`, and `sha256`. Action arguments may refer to non-secret workflow inputs.
+
+The following workflow can run with the Agent and a local CSV containing the headings `period,item_id,amount`. Save it as `workflows/verified-table.yaml` and start it with a workspace-relative input path and period.
+
+```yaml
+id: verified-table
+name: Verified table handoff
+version: "1"
+description: Validate a workspace table and summarize the accepted rows.
+inputs:
+  - {id: source, type: path, required: true}
+  - {id: period, type: text, required: true}
+steps:
+  - id: extract
+    type: action
+    executor:
+      kind: agent
+      instruction: Copy the CSV at args.source to the staging path for rows.
+    args:
+      source: {input: source}
+    artifacts:
+      rows:
+        format: csv
+        checks:
+          required_columns: [period, item_id, amount]
+          min_rows: 1
+          unique_by: [period, item_id]
+          column_equals:
+            period: {input: period}
+  - id: summarize
+    type: action
+    executor:
+      kind: agent
+      instruction: Read args.table.path and write a JSON object with period, row_count, total and evidence.
+    args:
+      table: {artifact: extract.rows}
+      period: {input: period}
+    artifacts:
+      summary:
+        format: json
+        checks:
+          required_fields: {period: string, row_count: integer, total: number, evidence: array}
+          field_equals:
+            period: {input: period}
+          artifact_refs: evidence
+```
+
+For example, provide a CSV with `2026-11,A,10` and `2026-11,B,15`. The JSON summary can record 2 rows and a total of 25. Set `evidence` to an array containing the `artifact_id` and `sha256` from `args.table`.
+
+| Format | Supported checks |
+| --- | --- |
+| CSV | `required_columns`, `min_rows`, `unique_by`, and `column_equals`. A unique key with an empty component fails. `column_equals` uses exact text and accepts a text input or a text literal. CSV files may have a UTF-8 BOM. |
+| JSON | `required_fields`, `field_equals`, `source_refs`, and `artifact_refs`. The root is an object. Field types are `string`, `integer`, `number`, `boolean`, `object`, `array` and `null`. Equality checks accept scalar input or literal references and compare type and value. |
+| References | `source_refs` names an array of registered source references with `id`, `version` and `resource`, plus optional `raw_resource`. `artifact_refs` names an array of `artifact_id` and `sha256` pairs. Each pair must match an accepted artifact explicitly declared in the current step's arguments. |
+
+Use `wbo run next` for the current step. A successful `wbo run step --status started` returns `attempt` and each `stage_path`. A later `run next` query returns the same paths for the active attempt. Create the stage directory as needed. Submit with `wbo run result <run_id> <step_id> --attempt <token> --status succeeded`. Use `--status failed` and `--summary` for a confirmed execution failure. An optional `--tool-receipt` records the host's tool receipt ID.
+
+An accepted result publishes a separate snapshot and records hashes of the file bytes. All declared files must pass before the completion event publishes any of them. A rejection returns exit code 1 and JSON containing `issues`, and closes the attempt. Repeating the latest recorded submission returns its original result. A new attempt receives a fresh token and staging directory. The next step and final completion check accepted file hashes. Run responses for action workflows use UTF-8 JSON. Use `run finish --status completed` once `run next` reports `ready_to_finish`.
 
 ## Integrity checks
 
