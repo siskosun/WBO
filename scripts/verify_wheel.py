@@ -10,9 +10,10 @@ from pathlib import Path
 
 
 def main(wheel_directory):
-    wheels = sorted(Path(wheel_directory).glob("*.whl"))
+    wheel_dir = Path(wheel_directory).resolve()
+    wheels = sorted(wheel_dir.glob("wanba_business_os-*.whl"))
     if len(wheels) != 1:
-        raise SystemExit(f"Expected one wheel in {wheel_directory}; found {len(wheels)}")
+        raise SystemExit(f"Expected one wanba_business_os wheel in {wheel_dir}; found {len(wheels)}")
     wheel = wheels[0]
     required = [
         "wbo/upstream.json",
@@ -44,12 +45,15 @@ def main(wheel_directory):
         offline_env = os.environ.copy()
         offline_env["PIP_NO_INDEX"] = "1"
         offline_env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
-        # True offline wheel installation (--no-index --no-deps) proves zero network access is required to unpack & run WBO.
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--no-index", "--no-deps", "--target", str(target), str(wheel)],
-            env=offline_env,
-            check=True,
-        )
+        dep_wheels = [p for p in wheel_dir.glob("*.whl") if p != wheel]
+        install_cmd = [sys.executable, "-m", "pip", "install", "--no-index"]
+        if dep_wheels:
+            install_cmd.extend(["--find-links", str(wheel_dir)])
+        else:
+            install_cmd.append("--no-deps")
+        install_cmd.extend(["--target", str(target), str(wheel)])
+        # True offline wheel installation (--no-index) proves zero network access is required to unpack & run WBO.
+        subprocess.run(install_cmd, env=offline_env, check=True)
 
         # Preserve host site-packages for PyYAML while forcing WBO itself to load from the offline wheel install dir.
         existing_py = os.environ.get("PYTHONPATH", "")
