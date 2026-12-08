@@ -33,7 +33,7 @@ def _parser():
     item=commands.add_parser("query");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--limit",type=int,default=10);item.add_argument("--include-raw",action="store_true")
     item=commands.add_parser("lint");item.add_argument("-w","--workspace");item.add_argument("--strict",action="store_true");item.add_argument("--strict-drift",action="store_true")
     report=commands.add_parser("report");rp=report.add_subparsers(dest="report_command",required=True)
-    item=rp.add_parser("validate");item.add_argument("manifest");item.add_argument("-w","--workspace")
+    item=rp.add_parser("validate");item.add_argument("manifest");item.add_argument("--require-pinned",action="store_true");item.add_argument("-w","--workspace")
     item=commands.add_parser("correct");item.add_argument("fact");item.add_argument("-w","--workspace");item.add_argument("--stale");item.add_argument("--target");item.add_argument("--replacement");item.add_argument("--apply",action="store_true")
     note=commands.add_parser("note");ns=note.add_subparsers(dest="note_command",required=True)
     item=ns.add_parser("new");item.add_argument("title");item.add_argument("-w","--workspace");item.add_argument("--type",dest="note_type",choices=("source-summary","entity","concept","pattern","method","decision","synthesis"),default="concept");item.add_argument("--source",action="append");item.add_argument("--description");item.add_argument("--tag",action="append",default=[])
@@ -113,7 +113,7 @@ def main(argv=None):
             code,payload=correct_workspace(workspace,args.fact,args.stale,args.target,args.replacement,args.apply)
             _emit(payload);return code
         if args.command=="report":
-            result=validate_report_manifest(workspace,args.manifest);_emit(result);return 0 if result["ok"] else 1
+            result=validate_report_manifest(workspace,args.manifest,require_pinned_sources=args.require_pinned);_emit(result);return 0 if result["ok"] else 1
         if args.command=="validate":
             result=validate_workspace(workspace,args.check_secrets,args.deep);_emit(result);return 0 if result["ok"] else 1
         if args.command=="skills":

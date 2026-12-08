@@ -8,6 +8,17 @@ INPUT_TYPES={"text","path","number","boolean","json","secret"}
 IDENTIFIER=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,100}$")
 PLACEHOLDERS={"{{run_id}}","{{run_id_short}}","{{date}}"}
 
+def declared_numeric_manifest(step:dict):
+    manifest=step.get("numeric_manifest")
+    if isinstance(manifest,str) and manifest.strip():
+        return manifest.replace("\\","/")
+    if step.get("require_numeric_check") is True and isinstance(step.get("path"),str) and step["path"].strip():
+        raw=step["path"].replace("\\","/")
+        base,dot,ext=raw.rpartition(".")
+        stem=base if dot and "/" not in ext else raw
+        return stem+".numeric.yaml"
+    return None
+
 def load_workflow(path:Path):
     data=yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data,dict):raise ValueError("Workflow must be a YAML mapping")
@@ -65,16 +76,37 @@ def validate_workflow(data,workspace=None):
                     try:
                         if not safe_path(workspace,normalized).is_file():raise ValueError("Script missing")
                     except ValueError as exc:errors.append(f"Step {i} invalid local_script: {exc}")
-        if kind=="output" and isinstance(step.get("path"),str):
-            path=step["path"].replace("\\","/")
-            if any(p not in PLACEHOLDERS for p in re.findall(r"{{[^{}]+}}",path)):
-                errors.append(f"Step {i} output path has unsupported placeholder")
-            check=path.replace("{{run_id}}","run-id").replace("{{run_id_short}}","runid").replace("{{date}}","date")
-            if not check.startswith("outputs/") or ".." in check.split("/") or check.endswith("/") or "{{" in check:
-                errors.append(f"Step {i} output path must be under outputs/")
-            elif workspace is not None:
-                try:safe_path(workspace,check)
-                except ValueError as exc:errors.append(f"Step {i} invalid output: {exc}")
+        if kind=="output":
+            if "require_numeric_check" in step and not isinstance(step["require_numeric_check"],bool):
+                errors.append(f"Step {i} output require_numeric_check must be boolean")
+            if "numeric_manifest" in step and (not isinstance(step["numeric_manifest"],str) or not step["numeric_manifest"].strip()):
+                errors.append(f"Step {i} output numeric_manifest must be a non-empty string")
+            if isinstance(step.get("path"),str):
+                path=step["path"].replace("\\","/")
+                if any(p not in PLACEHOLDERS for p in re.findall(r"{{[^{}]+}}",path)):
+                    errors.append(f"Step {i} output path has unsupported placeholder")
+                check=path.replace("{{run_id}}","run-id").replace("{{run_id_short}}","runid").replace("{{date}}","date")
+                if not check.startswith("outputs/") or ".." in check.split("/") or check.endswith("/") or "{{" in check:
+                    errors.append(f"Step {i} output path must be under outputs/")
+                elif workspace is not None:
+                    try:safe_path(workspace,check)
+                    except ValueError as exc:errors.append(f"Step {i} invalid output: {exc}")
+            manifest=declared_numeric_manifest(step)
+            if manifest is not None:
+                if any(p not in PLACEHOLDERS for p in re.findall(r"{{[^{}]+}}",manifest)):
+                    errors.append(f"Step {i} output numeric_manifest has unsupported placeholder")
+                mcheck=manifest.replace("{{run_id}}","run-id").replace("{{run_id_short}}","runid").replace("{{date}}","date")
+                if (
+                    not (mcheck.startswith("outputs/") or mcheck.startswith("report-checks/"))
+                    or ".." in mcheck.split("/")
+                    or mcheck.endswith("/")
+                    or "{{" in mcheck
+                    or not mcheck.endswith((".numeric.yaml",".numeric.yml"))
+                ):
+                    errors.append(f"Step {i} output numeric_manifest must be a *.numeric.yaml or *.numeric.yml file under report-checks/ or outputs/")
+                elif workspace is not None:
+                    try:safe_path(workspace,mcheck)
+                    except ValueError as exc:errors.append(f"Step {i} invalid numeric_manifest: {exc}")
     return errors
 
 def list_workflows(workspace):

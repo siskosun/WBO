@@ -229,3 +229,34 @@ def test_numeric_report_check_requires_at_least_one_input(tmp_path):
     result = validate_report_manifest(root, manifest.relative_to(root))
     assert not result["ok"]
     assert any("non-empty inputs mapping" in error for error in result["errors"])
+
+
+def test_docx_merged_cells_are_deduplicated(tmp_path):
+    docx = pytest.importorskip("docx")
+    root, manifest, _, data = _workspace(tmp_path)
+    report_docx = root / "outputs" / "merged.docx"
+    document = docx.Document()
+    table = document.add_table(rows=2, cols=3)
+    merged = table.cell(0, 0).merge(table.cell(0, 2))
+    merged.text = "8月钓钓乐净收入：30.3 万元"
+    table.cell(1, 0).text = "备注"
+    document.save(report_docx)
+
+    data["report"] = {"path": "outputs/merged.docx"}
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert result["ok"], result["errors"]
+
+
+def test_delivery_mode_rejects_unpinned_sources_and_wrong_target_report(tmp_path):
+    root, manifest, _, _ = _workspace(tmp_path, pin=False)
+    unpinned = validate_report_manifest(root, manifest.relative_to(root), require_pinned_sources=True)
+    assert not unpinned["ok"]
+    assert any("version-pinned" in err for err in unpinned["errors"])
+
+    (root / "outputs" / "other.md").write_text("# Other\n", encoding="utf-8")
+    wrong_target = validate_report_manifest(
+        root, manifest.relative_to(root), expected_report_path="outputs/other.md"
+    )
+    assert not wrong_target["ok"]
+    assert any("does not match expected deliverable" in err for err in wrong_target["errors"])

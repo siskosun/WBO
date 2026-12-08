@@ -132,7 +132,7 @@ def _load_source(workspace, source_id, config):
         if digest.lower() != expected_digest.lower():
             raise ValueError(f"Source hash mismatch for {config['path']}: expected {expected_digest}, got {digest}")
     headers, rows = _headers_and_rows(path, config)
-    return {"path": config["path"], "sha256": digest, "headers": headers, "rows": rows}
+    return {"path": config["path"], "sha256": digest, "pinned": expected_digest is not None, "headers": headers, "rows": rows}
 
 
 def _aggregate_input(name, config, sources):
@@ -278,6 +278,27 @@ def _markdown_blocks(text):
     return blocks
 
 
+def _docx_table_blocks(table):
+    blocks = []
+    for row in table.rows:
+        unique_cells = []
+        seen_tcs = []
+        for cell in row.cells:
+            tc = getattr(cell, "_tc", None)
+            if tc is not None and any(tc is existing for existing in seen_tcs):
+                continue
+            if tc is not None:
+                seen_tcs.append(tc)
+            unique_cells.append(cell)
+        value = " | ".join(cell.text.replace("\n", " ") for cell in unique_cells)
+        if value.strip(" |"):
+            blocks.append(value)
+        for cell in unique_cells:
+            for nested in getattr(cell, "tables", ()):
+                blocks.extend(_docx_table_blocks(nested))
+    return blocks
+
+
 def _docx_blocks(path):
     try:
         from docx import Document
@@ -295,11 +316,7 @@ def _docx_blocks(path):
             if value.strip():
                 blocks.append(value)
         elif isinstance(child, CT_Tbl):
-            table = Table(child, document)
-            for row in table.rows:
-                value = " | ".join(cell.text.replace("\n", " ") for cell in row.cells)
-                if value.strip():
-                    blocks.append(value)
+            blocks.extend(_docx_table_blocks(Table(child, document)))
     return blocks
 
 
@@ -465,11 +482,11 @@ def _validate_check(check, blocks, sources):
     }
 
 
-def validate_report_manifest(workspace, manifest_path):
+def validate_report_manifest(workspace, manifest_path, *, require_pinned_sources=False, expected_report_path=None):
     workspace = Path(workspace).resolve()
     result = {
-        "ok": False, "manifest": str(manifest_path), "report": None,
-        "checks": [], "errors": [], "warnings": [], "summary": {},
+        "ok": False, "manifest": str(manifest_path), "manifest_sha256": None, "report": None,
+        "sources": {}, "checks": [], "errors": [], "warnings": [], "summary": {},
     }
     try:
         manifest_file = safe_path(workspace, manifest_path)
@@ -477,6 +494,8 @@ def validate_report_manifest(workspace, manifest_path):
             raise ValueError(f"Report numeric manifest does not exist: {manifest_path}")
         if manifest_file.stat().st_size > 2 * 1024 * 1024:
             raise ValueError("Report numeric manifest exceeds 2 MB")
+        result["manifest"] = manifest_file.relative_to(workspace).as_posix()
+        result["manifest_sha256"] = sha256_file(manifest_file)
         manifest = yaml.safe_load(manifest_file.read_text(encoding="utf-8"))
         if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
             raise ValueError("Report numeric manifest must be a mapping with schema_version: 1")
@@ -490,11 +509,18 @@ def validate_report_manifest(workspace, manifest_path):
         if report_raw.is_absolute():
             raise ValueError("Report path must be workspace-relative")
         report_file = safe_path(workspace, report_raw)
+        if expected_report_path is not None:
+            expected_file = safe_path(workspace, Path(expected_report_path))
+            if report_file.resolve() != expected_file.resolve():
+                raise ValueError(
+                    f"Manifest report path {report_config['path']!r} does not match expected deliverable "
+                    f"{expected_file.relative_to(workspace).as_posix()!r}"
+                )
         if not report_file.is_file():
             raise ValueError(f"Report file does not exist: {report_config['path']}")
         if report_file.stat().st_size > MAX_FILE_BYTES:
             raise ValueError(f"Report file exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB")
-        result["report"] = {"path": report_config["path"], "sha256": sha256_file(report_file)}
+        result["report"] = {"path": report_file.relative_to(workspace).as_posix(), "sha256": sha256_file(report_file)}
         blocks = _report_blocks(report_file, report_config)
 
         source_configs = manifest.get("sources", {})
@@ -506,11 +532,22 @@ def validate_report_manifest(workspace, manifest_path):
                 result["errors"].append(f"Invalid source id: {source_id!r}")
                 continue
             try:
-                sources[source_id] = _load_source(workspace, source_id, config)
-                if not config.get("sha256"):
-                    result["warnings"].append(
-                        f"Source {source_id!r} is not SHA-256 pinned; record sha256 to lock this data version"
-                    )
+                loaded = _load_source(workspace, source_id, config)
+                sources[source_id] = loaded
+                result["sources"][source_id] = {
+                    "path": loaded["path"],
+                    "sha256": loaded["sha256"],
+                    "pinned": bool(loaded.get("pinned")),
+                }
+                if not loaded.get("pinned"):
+                    if require_pinned_sources:
+                        result["errors"].append(
+                            f"Source {source_id!r} must be version-pinned (sha256 or source_id+version) for delivery verification"
+                        )
+                    else:
+                        result["warnings"].append(
+                            f"Source {source_id!r} is not SHA-256 pinned; record sha256 to lock this data version"
+                        )
             except Exception as exc:
                 result["errors"].append(f"Source {source_id!r}: {exc}")
 

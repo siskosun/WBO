@@ -19,3 +19,6 @@ def test_package_and_project_versions_match():
     project=(root/"pyproject.toml").read_text(encoding="utf-8")
     match=re.search('version = "([^"]+)"',project)
     assert match and __version__==match.group(1)
+    readme=(root/"README.md").read_text(encoding="utf-8")
+    readme_match=re.search(r"\bWBO ([0-9]+(?:\.[0-9]+)+) is a local-first workspace\b",readme)
+    assert readme_match and __version__==readme_match.group(1)

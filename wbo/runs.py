@@ -5,7 +5,8 @@ from datetime import datetime,timezone
 from functools import wraps
 import yaml
 from .util import atomic_write_text,file_lock,safe_path,sha256_file
-from .workflow import load_workflow,validate_workflow
+from .report_numeric import validate_report_manifest
+from .workflow import declared_numeric_manifest,load_workflow,validate_workflow
 
 def _now():return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 def _events_path(workspace):
@@ -74,6 +75,18 @@ def _output_path(workspace,declared,run_id):
     run_root=root/"runs"/run_id
     path=requested if requested.is_relative_to(run_root) else run_root/requested.relative_to(root)
     return safe_path(workspace,path)
+def _numeric_manifest_path(workspace,declared,run_id):
+    normalized=declared.replace("\\","/")
+    if normalized.startswith("outputs/"):
+        return _output_path(workspace,normalized,run_id)
+    relative=normalized.replace("{{run_id}}",run_id).replace("{{run_id_short}}",run_id[:8]).replace("{{date}}",_now()[:10])
+    requested=safe_path(workspace,relative)
+    checks_root=safe_path(workspace,"report-checks")
+    if not requested.is_relative_to(checks_root) or requested==checks_root:
+        raise ValueError("Numeric manifest must be under report-checks/ or outputs/")
+    if not requested.name.endswith((".numeric.yaml",".numeric.yml")):
+        raise ValueError("Numeric manifest must end with .numeric.yaml or .numeric.yml")
+    return safe_path(workspace,requested)
 def _typed_value(value,kind):
     if kind=="text":return str(value)
     if kind=="number":
@@ -99,7 +112,7 @@ def start_run(workspace,workflow_ref,inputs=None):
     if set(supplied)-set(definitions):raise ValueError("Unknown workflow input(s): "+", ".join(sorted(set(supplied)-set(definitions))))
     rid=uuid.uuid4().hex;run_dir=safe_path(workspace,f".wbo/runs/{rid}")
     run_dir.mkdir(parents=True,exist_ok=False)
-    resolved={};hashes={};snapshots={};source_paths={};scripts={};outputs={}
+    resolved={};hashes={};snapshots={};source_paths={};scripts={};outputs={};numeric_manifests={}
     try:
         for name,item in definitions.items():
             if name not in supplied and "default" not in item:
@@ -126,10 +139,15 @@ def start_run(workspace,workflow_ref,inputs=None):
                 path=_output_path(workspace,step["path"],rid).relative_to(workspace).as_posix()
                 if path in outputs.values():raise ValueError("Duplicate resolved output path")
                 outputs[step["id"]]=path
+                declared_manifest=declared_numeric_manifest(step)
+                if declared_manifest is not None:
+                    mpath=_numeric_manifest_path(workspace,declared_manifest,rid).relative_to(workspace).as_posix()
+                    if mpath in numeric_manifests.values():raise ValueError("Duplicate resolved numeric manifest path")
+                    numeric_manifests[step["id"]]=mpath
             if step["type"]=="local_script":
                 path=safe_path(workspace,step["path"].replace("\\","/"));scripts[path.relative_to(workspace).as_posix()]=sha256_file(path)
         snapshot=run_dir/"workflow.yaml";atomic_write_text(snapshot,yaml.safe_dump(data,allow_unicode=True,sort_keys=False))
-        event={"at":_now(),"event":"run_started","run_id":rid,"workflow_id":data["id"],"workflow_version":str(data["version"]),"workflow_path":candidate.relative_to(workspace).as_posix(),"snapshot_path":snapshot.relative_to(workspace).as_posix(),"workflow_sha256":sha256_file(snapshot),"inputs":resolved,"input_source_paths":source_paths,"input_snapshots":snapshots,"input_sha256":hashes,"script_sha256":scripts,"resolved_outputs":outputs}
+        event={"at":_now(),"event":"run_started","run_id":rid,"workflow_id":data["id"],"workflow_version":str(data["version"]),"workflow_path":candidate.relative_to(workspace).as_posix(),"snapshot_path":snapshot.relative_to(workspace).as_posix(),"workflow_sha256":sha256_file(snapshot),"inputs":resolved,"input_source_paths":source_paths,"input_snapshots":snapshots,"input_sha256":hashes,"script_sha256":scripts,"resolved_outputs":outputs,"resolved_numeric_manifests":numeric_manifests}
         return _append(workspace,event)
     except Exception:
         shutil.rmtree(run_dir,ignore_errors=True);raise
@@ -184,17 +202,52 @@ def record_step(workspace,run_id,step_id,status,summary="",output_ref=""):
 def finish_run(workspace,run_id,status,summary=""):
     if status not in {"completed","failed","cancelled"}:raise ValueError("Invalid run status.")
     events=_run_events(workspace,run_id);_active(events)
+    numeric_verifications={}
     if status=="completed":
         data=_load_snapshot(workspace,events[0]);latest=_latest(events)
         incomplete=[s["id"] for s in data["steps"] if latest.get(s["id"],{}).get("status") not in {"completed","skipped"}]
         if incomplete:raise ValueError("Cannot complete run; unfinished steps: "+", ".join(incomplete))
+        required_manifests=dict(events[0].get("resolved_numeric_manifests",{}))
+        for step in data["steps"]:
+            if step["type"]=="output" and step["id"] not in required_manifests:
+                declared_manifest=declared_numeric_manifest(step)
+                if declared_manifest is not None:
+                    required_manifests[step["id"]]=_numeric_manifest_path(workspace,declared_manifest,run_id).relative_to(workspace).as_posix()
         for step in data["steps"]:
             e=latest[step["id"]]
             if step["type"]=="output" and e["status"]=="completed" and not e.get("output_sha256"):raise ValueError("Output not recorded")
             if e.get("output_sha256") and e["status"]=="completed":
                 path=safe_path(workspace,e["output_ref"])
                 if not path.is_file() or sha256_file(path)!=e["output_sha256"]:raise ValueError(f"Output missing or changed since completion: {e['output_ref']}")
+            if step["type"]=="output" and e["status"]=="completed" and step["id"] in required_manifests:
+                manifest_rel=required_manifests[step["id"]]
+                expected_output_rel=events[0]["resolved_outputs"][step["id"]]
+                manifest_file=safe_path(workspace,manifest_rel)
+                if not manifest_file.is_file():
+                    raise ValueError(f"Missing required numeric check manifest for output {step['id']}: {manifest_rel}")
+                verdict=validate_report_manifest(workspace,manifest_rel,require_pinned_sources=True,expected_report_path=expected_output_rel)
+                if not verdict["ok"]:
+                    raise ValueError(f"Numeric verification failed for output {step['id']} ({manifest_rel}): "+"; ".join(verdict["errors"]))
+                output_file=safe_path(workspace,expected_output_rel)
+                current_sha=sha256_file(output_file)
+                if current_sha!=e["output_sha256"] or verdict["report"]["sha256"]!=current_sha:
+                    raise ValueError(f"Output missing or changed since completion: {expected_output_rel}")
+                archive=safe_path(workspace,f".wbo/runs/{run_id}/numeric/{step['id']}.numeric.yaml")
+                archive.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(manifest_file,archive)
+                if sha256_file(archive)!=verdict["manifest_sha256"]:
+                    raise ValueError(f"Numeric manifest changed while archiving: {manifest_rel}")
+                numeric_verifications[step["id"]]={
+                    "manifest_path":manifest_rel,
+                    "manifest_snapshot_path":archive.relative_to(workspace).as_posix(),
+                    "manifest_sha256":verdict["manifest_sha256"],
+                    "report_path":expected_output_rel,
+                    "report_sha256":current_sha,
+                    "sources":verdict["sources"],
+                    "summary":verdict["summary"],
+                }
     event={"at":_now(),"event":"run_finished","run_id":run_id,"status":status}
+    if numeric_verifications:event["numeric_verifications"]=numeric_verifications
     if summary:event["summary"]=summary[:4000]
     return _append(workspace,event)
 
