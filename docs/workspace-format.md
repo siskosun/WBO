@@ -29,3 +29,7 @@ WBO validates workflow definitions and records hash-chained execution events. In
 ## Integrity checks
 
 `wbo scan` and `wbo validate` use size/mtime metadata caches for fast routine checks. Use `wbo scan --deep` and `wbo validate --deep` to recompute source hashes. Fast checks can miss an adversarial same-size replacement with a restored modification time; deep mode is the integrity check. Default workspace search excludes raw/ snapshots; explicitly use `wbo search <query> --scope raw` to search raw material, where older source versions are labeled superseded. User-approval steps require a separate interactive approval for the current attempt and cannot be skipped. Completing an output step requires an actual file; finishing a run rechecks recorded output hashes. This is a local audit mechanism, not strong authentication against a process with the same filesystem permissions.
+
+## Obsidian reading
+
+Use `wbo init <workspace> --obsidian` to add an Obsidian reading preset. The preset enables standard relative Markdown links and hides WBO operational/source folders from the file explorer. Existing app settings and ignore filters are preserved; this option does not rewrite knowledge frontmatter. `wbo validate` warns about `[[wikilinks]]` outside fenced code blocks because those links are not checked by WBO's Markdown link validator. The preset is opt-in and does not affect ordinary workspaces.
