@@ -211,3 +211,21 @@ def test_workspace_validate_discovers_report_numeric_manifests(tmp_path):
     result = validate_workspace(root)
     assert result["ok"], result["errors"]
     assert not any(str(manifest.relative_to(root)) in item["path"] for item in result["errors"])
+
+
+def test_numeric_report_check_requires_explicit_aggregation(tmp_path):
+    root, manifest, _, data = _workspace(tmp_path)
+    data["checks"][0]["inputs"]["amount"].pop("aggregation")
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert any("must explicitly define a supported aggregation" in error for error in result["errors"])
+
+
+def test_numeric_report_check_requires_at_least_one_input(tmp_path):
+    root, manifest, _, data = _workspace(tmp_path)
+    data["checks"][0]["inputs"] = {}
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert any("non-empty inputs mapping" in error for error in result["errors"])
