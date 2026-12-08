@@ -1,0 +1,15 @@
+# Local file identity only; execution metadata is self-reported.
+# Omit sql_sha256 on initial receipt creation to compute it, then pin it.
+schema_version: 1
+query:
+  sql_path: materials/REPLACE.sql
+  sql_sha256: "REPLACE_WITH_COMPUTED_SHA256"
+  parameters:
+    period: "2026-01"
+  source_tables: [synthetic_table]
+  partitions: ["2026-01"]
+  job_id: "SELF_REPORTED_JOB_ID"
+  extracted_at: "SELF_REPORTED_TIMESTAMP"
+result:
+  source_id: "src-REPLACE"
+  version: "REPLACE_WITH_REGISTERED_SHA256"

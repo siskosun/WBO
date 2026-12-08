@@ -32,6 +32,49 @@ def declared_numeric_manifest(step:dict):
         return stem+".numeric.yaml"
     return None
 
+DELIVERY_MANIFESTS = (
+    ("quality", "require_data_quality_check", "data_quality_manifest"),
+    ("evidence", "require_evidence_check", "evidence_manifest"),
+)
+
+
+def declared_delivery_manifests(step):
+    return {kind: step[field].replace("\\", "/") for kind, flag, field in DELIVERY_MANIFESTS
+            if step.get(flag) is True and isinstance(step.get(field), str)}
+
+
+def _delivery_errors(step, workspace):
+    errors = []
+    for kind, flag, field in DELIVERY_MANIFESTS:
+        if flag in step and type(step[flag]) is not bool:
+            errors.append(f"{flag} must be boolean")
+        if field in step and step.get(flag) is not True:
+            errors.append(f"{field} requires {flag}: true")
+        if step.get(flag) is not True:
+            continue
+        if declared_numeric_manifest(step) is None:
+            errors.append(f"{flag} requires numeric verification")
+        value = step.get(field)
+        if not isinstance(value, str) or not value.strip():
+            errors.append(f"{flag} requires {field}")
+            continue
+        normalized = value.replace("\\", "/")
+        check = normalized.replace("{{run_id}}", "run-id").replace("{{run_id_short}}", "runid").replace("{{date}}", "date")
+        if (not check.startswith(("report-checks/", "outputs/")) or ".." in check.split("/")
+                or "{" in check or "}" in check or not check.endswith((f".{kind}.yaml", f".{kind}.yml"))):
+            errors.append(f"{field} must be a *.{kind}.yaml or *.{kind}.yml file under report-checks/ or outputs/")
+        elif workspace is not None:
+            try:
+                safe_path(workspace, check)
+            except ValueError as exc:
+                errors.append(f"Invalid {field}: {exc}")
+    if "require_query_receipts" in step and type(step["require_query_receipts"]) is not bool:
+        errors.append("require_query_receipts must be boolean")
+    if step.get("require_query_receipts") is True and step.get("require_data_quality_check") is not True:
+        errors.append("require_query_receipts requires the data quality gate")
+    return errors
+
+
 def load_workflow(path:Path):
     data=yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data,dict):raise ValueError("Workflow must be a YAML mapping")
@@ -185,7 +228,11 @@ def validate_workflow(data,workspace=None,*,plugin_id=None,workspace_policy=None
                     except ValueError as exc:errors.append(f"Step {i} invalid local_script: {exc}")
         if "required_metric_ids" in step and kind != "output":
             errors.append(f"Step {i} required_metric_ids applies to output steps")
+        delivery_fields = {field for _, flag, name in DELIVERY_MANIFESTS for field in (flag, name)} | {"require_query_receipts"}
+        if kind != "output" and delivery_fields.intersection(step):
+            errors.append(f"Step {i} delivery manifest settings apply only to output steps")
         if kind=="output":
+            errors.extend(f"Step {i} output: {message}" for message in _delivery_errors(step, workspace))
             required_metric_ids = step.get("required_metric_ids", [])
             if not isinstance(required_metric_ids, list) or any(
                 not isinstance(metric_id, str) or not METRIC_ID_RE.fullmatch(metric_id)

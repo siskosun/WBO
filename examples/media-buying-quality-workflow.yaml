@@ -1,0 +1,14 @@
+id: media-buying-quality
+name: Media buying quality and evidence example
+version: 1.0.0
+description: Deliver a report with declared data quality, numeric and evidence checks. No external execution or human approval is simulated.
+steps:
+  - id: deliver_report
+    type: output
+    path: outputs/media-buying-report.md
+    require_numeric_check: true
+    require_data_quality_check: true
+    data_quality_manifest: outputs/media-buying-report.quality.yaml
+    require_query_receipts: true
+    require_evidence_check: true
+    evidence_manifest: outputs/media-buying-report.evidence.yaml

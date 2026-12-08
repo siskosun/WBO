@@ -10,8 +10,9 @@ from .metrics import load_metrics_catalog
 from .plugins import disabled_plugin_ids, load_workspace_policy, lock_path, resolve_skill_dir, resolve_workflow_file, validate_active_plugin_set
 from .filesystem import ignore_platform_metadata
 from .report_numeric import validate_report_manifest
+from .delivery_checks import verify_delivery
 from .step_artifacts import action_input_names, artifact_issue, issue, publish_artifacts, stage_descriptors
-from .workflow import declared_numeric_manifest, is_action_json_value, is_report_output, load_workflow, validate_workflow
+from .workflow import declared_delivery_manifests, declared_numeric_manifest, is_action_json_value, is_report_output, load_workflow, validate_workflow
 
 def _now():return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 def _events_path(workspace):
@@ -101,18 +102,24 @@ def _output_path(workspace,declared,run_id):
     run_root=root/"runs"/run_id
     path=requested if requested.is_relative_to(run_root) else run_root/requested.relative_to(root)
     return safe_path(workspace,path)
-def _numeric_manifest_path(workspace,declared,run_id):
-    normalized=declared.replace("\\","/")
+def _check_manifest_path(workspace, declared, run_id, kind):
+    normalized = declared.replace("\\", "/")
     if normalized.startswith("outputs/"):
-        return _output_path(workspace,normalized,run_id)
-    relative=normalized.replace("{{run_id}}",run_id).replace("{{run_id_short}}",run_id[:8]).replace("{{date}}",_now()[:10])
-    requested=safe_path(workspace,relative)
-    checks_root=safe_path(workspace,"report-checks")
-    if not requested.is_relative_to(checks_root) or requested==checks_root:
-        raise ValueError("Numeric manifest must be under report-checks/ or outputs/")
-    if not requested.name.endswith((".numeric.yaml",".numeric.yml")):
-        raise ValueError("Numeric manifest must end with .numeric.yaml or .numeric.yml")
-    return safe_path(workspace,requested)
+        requested = _output_path(workspace, normalized, run_id)
+    else:
+        relative = normalized.replace("{{run_id}}", run_id).replace("{{run_id_short}}", run_id[:8]).replace("{{date}}", _now()[:10])
+        requested = safe_path(workspace, relative)
+        checks_root = safe_path(workspace, "report-checks")
+        if not requested.is_relative_to(checks_root) or requested == checks_root:
+            raise ValueError(f"{kind} manifest must be under report-checks/ or outputs/")
+    if not requested.name.endswith((f".{kind}.yaml", f".{kind}.yml")):
+        raise ValueError(f"{kind} manifest must end with .{kind}.yaml or .{kind}.yml")
+    return safe_path(workspace, requested)
+
+
+def _numeric_manifest_path(workspace, declared, run_id):
+    return _check_manifest_path(workspace, declared, run_id, "numeric")
+
 def _claim_run_path(claimed, path, kind):
     # Reject filenames that alias on case-insensitive or normalization-insensitive volumes.
     if ":" in path:
@@ -157,6 +164,7 @@ def start_run(workspace,workflow_ref,inputs=None):
     run_dir.mkdir(parents=True,exist_ok=False)
     resolved={};hashes={};snapshots={};source_paths={};scripts={};outputs={};numeric_manifests={};plugin_assets={}
     numeric_requirements = {}
+    delivery_manifests = {"quality": {}, "evidence": {}}
     claimed_paths = {}
     try:
         for name,item in definitions.items():
@@ -190,6 +198,10 @@ def start_run(workspace,workflow_ref,inputs=None):
                 path=_output_path(workspace,step["path"],rid).relative_to(workspace).as_posix()
                 _claim_run_path(claimed_paths, path, "output")
                 outputs[step["id"]]=path
+                for kind, declared in declared_delivery_manifests(step).items():
+                    mpath = _check_manifest_path(workspace, declared, rid, kind).relative_to(workspace).as_posix()
+                    _claim_run_path(claimed_paths, mpath, f"{kind} manifest")
+                    delivery_manifests[kind][step["id"]] = mpath
                 declared_manifest=declared_numeric_manifest(step)
                 if declared_manifest is not None:
                     mpath=_numeric_manifest_path(workspace,declared_manifest,rid).relative_to(workspace).as_posix()
@@ -233,6 +245,9 @@ def start_run(workspace,workflow_ref,inputs=None):
             raise ValueError("Plugin versions changed while snapshotting the run. Start it again.")
         snapshot=run_dir/"workflow.yaml";atomic_write_text(snapshot,yaml.safe_dump(data,allow_unicode=True,sort_keys=False))
         event={"at":_now(),"event":"run_started","run_id":rid,"workflow_id":data["id"],"workflow_version":str(data["version"]),"workflow_path":wf_display_ref,"workflow_plugin":wf_plugin_id,"snapshot_path":snapshot.relative_to(workspace).as_posix(),"workflow_sha256":sha256_file(snapshot),"inputs":resolved,"input_source_paths":source_paths,"input_snapshots":snapshots,"input_sha256":hashes,"script_sha256":scripts,"resolved_outputs":outputs,"resolved_numeric_manifests":numeric_manifests,"active_plugins":plugin_state["active_plugins"],"plugins_lock_sha256":plugins_lock_sha,"plugin_asset_sha256":plugin_assets}
+        if any(delivery_manifests.values()):
+            event["resolved_data_quality_manifests"] = delivery_manifests["quality"]
+            event["resolved_evidence_manifests"] = delivery_manifests["evidence"]
         if any(step["type"] == "action" for step in data["steps"]):
             event["action_protocol"] = 1
         if numeric_requirements:
@@ -325,6 +340,14 @@ def next_run_step(workspace, run_id):
     last = latest.get(step["id"], {})
     state = last.get("status", "ready")
     result = {"run_id": run_id, "step_id": step["id"], "step_type": step["type"], "state": state}
+    if step["type"] == "output":
+        sid = step["id"]
+        result["output_path"] = start["resolved_outputs"][sid]
+        for field, key in (("numeric_manifest", "resolved_numeric_manifests"),
+                           ("data_quality_manifest", "resolved_data_quality_manifests"),
+                           ("evidence_manifest", "resolved_evidence_manifests")):
+            if sid in start.get(key, {}):
+                result[field] = start[key][sid]
     if step["type"] == "user_approval" and state == "started":
         if not any(
             event["event"] == "approval_granted"
@@ -456,6 +479,7 @@ def finish_run(workspace,run_id,status,summary=""):
     if status not in {"completed","failed","cancelled"}:raise ValueError("Invalid run status.")
     events=_run_events(workspace,run_id);_active(events)
     numeric_verifications={}
+    delivery_verifications={}
     if status=="completed":
         start = events[0]
         data=_load_snapshot(workspace,start);latest=_latest(events)
@@ -485,6 +509,13 @@ def finish_run(workspace,run_id,status,summary=""):
             if e.get("output_sha256") and e["status"]=="completed":
                 path=safe_path(workspace,e["output_ref"])
                 if not path.is_file() or sha256_file(path)!=e["output_sha256"]:raise ValueError(f"Output missing or changed since completion: {e['output_ref']}")
+            if step["type"] == "output" and e["status"] == "completed" and declared_delivery_manifests(step):
+                if step["id"] not in required_manifests:
+                    raise ValueError("Delivery gates require numeric verification")
+                for kind in declared_delivery_manifests(step):
+                    key = "resolved_data_quality_manifests" if kind == "quality" else "resolved_evidence_manifests"
+                    if step["id"] not in start.get(key, {}):
+                        raise ValueError(f"Missing frozen {kind} manifest path; start a new run")
             if step["type"]=="output" and e["status"]=="completed" and step["id"] in required_manifests:
                 manifest_rel=required_manifests[step["id"]]
                 expected_output_rel=start["resolved_outputs"][step["id"]]
@@ -524,10 +555,18 @@ def finish_run(workspace,run_id,status,summary=""):
                     numeric_verifications[step["id"]]["metrics_catalog_sha256"] = metrics_sha
                 if requirements:
                     numeric_verifications[step["id"]]["required_metric_ids"] = requirements["required_metric_ids"]
+                if declared_delivery_manifests(step):
+                    delivery_verifications[step["id"]] = verify_delivery(
+                        workspace, run_id, step["id"], verdict,
+                        quality_path=start.get("resolved_data_quality_manifests", {}).get(step["id"]),
+                        evidence_path=start.get("resolved_evidence_manifests", {}).get(step["id"]),
+                        require_query_receipts=step.get("require_query_receipts") is True,
+                    )
     event={"at":_now(),"event":"run_finished","run_id":run_id,"status":status}
     if events[0].get("action_protocol"):
         event["action_protocol"] = events[0]["action_protocol"]
     if numeric_verifications:event["numeric_verifications"]=numeric_verifications
+    if delivery_verifications:event["delivery_verifications"]=delivery_verifications
     if summary:event["summary"]=summary[:4000]
     return _append(workspace,event)
 

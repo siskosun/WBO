@@ -1,0 +1,22 @@
+# Verifies evidence linkage, not the truth of the statement.
+schema_version: 1
+report:
+  path: outputs/runs/REPLACE/media-buying-report.md
+numeric_manifest: outputs/runs/REPLACE/media-buying-report.numeric.yaml
+claims:
+  - id: spend_conclusion
+    statement: "Example conclusion."
+    target:
+      block_text: "Example conclusion."
+    evidence:
+      - type: numeric_check
+        check_id: REPLACE_WITH_CHECK_ID
+      # - type: source
+      #   source_id: "src-REPLACE"
+      #   version: "REPLACE_WITH_REGISTERED_SHA256"
+      #   locator:
+      #     quote: "Exact text in the registered extraction"
+      # - type: wiki_claim
+      #   note_path: wiki/concepts/REPLACE.md
+      #   note_sha256: "REPLACE_WITH_NOTE_SHA256"
+      #   claim_id: REPLACE

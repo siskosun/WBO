@@ -318,3 +318,123 @@ def test_required_metric_ids_must_each_be_verified(tmp_path):
     manifest_file.write_text(yaml.safe_dump(manifest, allow_unicode=True), encoding="utf-8")
     verdict = finish_run(workspace, run["run_id"], "completed")
     assert verdict["numeric_verifications"]["deliver_report"]["required_metric_ids"] == [required_id]
+
+
+def test_media_buying_joint_delivery_gates(tmp_path):
+    """Synthetic end-to-end pilot; existing metric contracts remain authoritative."""
+    import hashlib
+    from wbo.data_quality import validate_data_quality
+    from wbo.report_evidence import validate_report_evidence
+    from wbo.runs import next_run_step, show_run
+
+    workspace, ingested, docx_mod = _setup_media_buying_pilot(tmp_path)
+    workflow_path = workspace / "workflows/media-buying-report.yaml"
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    workflow["steps"][0].update(
+        require_data_quality_check=True,
+        data_quality_manifest="outputs/media-buying-2026-08.quality.yaml",
+        require_evidence_check=True,
+        evidence_manifest="outputs/media-buying-2026-08.evidence.yaml",
+        require_query_receipts=True,
+    )
+    workflow_path.write_text(yaml.safe_dump(workflow), encoding="utf-8")
+    run = start_run(workspace, "media-buying-report.yaml")
+    rid = run["run_id"]
+    report_rel = run["resolved_outputs"]["deliver_report"]
+    numeric_rel = run["resolved_numeric_manifests"]["deliver_report"]
+    quality_rel = run["resolved_data_quality_manifests"]["deliver_report"]
+    evidence_rel = run["resolved_evidence_manifests"]["deliver_report"]
+    next_step = next_run_step(workspace, rid)
+    assert next_step["data_quality_manifest"] == quality_rel
+    assert next_step["evidence_manifest"] == evidence_rel
+    _write_docx_report(docx_mod, workspace / report_rel)
+    record_step(workspace, rid, "deliver_report", "started")
+    record_step(workspace, rid, "deliver_report", "completed")
+
+    def write(relative, data):
+        path = workspace / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+
+    src = {"source_id": ingested["source_id"], "version": ingested["source_sha256"]}
+    sql = workspace / "materials/synthetic.sql"
+    sql.write_text("SELECT period, platform, metric, amount FROM synthetic_fixture;", encoding="utf-8")
+    receipt_rel = f"outputs/runs/{rid}/query.receipt.yaml"
+    receipt = {"schema_version": 1, "query": {
+        "sql_path": "materials/synthetic.sql", "sql_sha256": hashlib.sha256(sql.read_bytes()).hexdigest(),
+        "job_id": "self-reported-synthetic-job"}, "result": src}
+    quality = {"schema_version": 1, "sources": {"ads": {**src, "query_receipt": receipt_rel}},
+        "checks": [
+            {"id": "columns", "type": "required_columns", "source": "ads",
+             "columns": ["period", "platform", "metric", "amount"]},
+            {"id": "decimal", "type": "column_type", "source": "ads", "column": "amount", "expected_type": "decimal"},
+            {"id": "dimensions", "type": "required_partitions", "source": "ads",
+             "columns": ["period", "platform", "metric"],
+             "values": [["2026-08", "douyin_ios", "media_spend"], ["2026-08", "douyin_ios", "d7_gross_revenue"],
+                        ["2026-08", "douyin_android", "media_spend"], ["2026-08", "douyin_android", "d7_gross_revenue"]]},
+        ]}
+    statement = "本期抖音 iOS 渠道精确账面消耗为：12,405,000 元"
+    evidence = {"schema_version": 1, "report": {"path": report_rel}, "numeric_manifest": numeric_rel,
+        "claims": [{"id": "spend", "statement": statement,
+                    "target": {"block_text": statement + "；折合管理口径买量总投入：1,240.50 万元。"},
+                    "evidence": [{"type": "numeric_check", "check_id": "ios_spend_yuan"}]}]}
+    numeric = _base_manifest(report_rel, ingested)
+    write(numeric_rel, numeric)
+    write(receipt_rel, receipt)
+    write(quality_rel, quality)
+    write(evidence_rel, evidence)
+    assert validate_data_quality(workspace, quality_rel, require_query_receipts=True)["ok"]
+    assert validate_report_evidence(workspace, evidence_rel)["ok"]
+
+    # A valid numeric report cannot substitute for a failed quality check.
+    quality["checks"][-1]["values"].append(["2026-09", "douyin_ios", "media_spend"])
+    write(quality_rel, quality)
+    with pytest.raises(ValueError, match="Data quality verification failed"):
+        finish_run(workspace, rid, "completed")
+    quality["checks"][-1]["values"].pop()
+    write(quality_rel, quality)
+
+    # Two separately passing manifests using different valid source versions must fail jointly.
+    original = tmp_path / "ads_2026_08.csv"
+    original.write_text(original.read_text(encoding="utf-8").replace("10000000", "10000001"), encoding="utf-8")
+    newer = ingest_source(workspace, original)
+    assert newer["source_id"] == src["source_id"]
+    assert newer["source_sha256"] != src["version"]
+    quality["sources"]["ads"]["version"] = newer["source_sha256"]
+    receipt["result"] = {"source_id": newer["source_id"], "version": newer["source_sha256"]}
+    write(quality_rel, quality)
+    write(receipt_rel, receipt)
+    assert validate_data_quality(workspace, quality_rel, require_query_receipts=True)["ok"]
+    assert validate_report_manifest(workspace, numeric_rel, require_pinned_sources=True)["ok"]
+    with pytest.raises(ValueError, match="identical registered source versions"):
+        finish_run(workspace, rid, "completed")
+    quality["sources"]["ads"]["version"] = src["version"]
+    receipt["result"] = src
+    write(quality_rel, quality)
+    write(receipt_rel, receipt)
+
+    # An independently passing copied numeric manifest is not the run's frozen manifest.
+    copied = f"outputs/runs/{rid}/copied.numeric.yaml"
+    write(copied, numeric)
+    evidence["numeric_manifest"] = copied
+    write(evidence_rel, evidence)
+    assert validate_report_evidence(workspace, evidence_rel)["ok"]
+    with pytest.raises(ValueError, match="this run's numeric manifest"):
+        finish_run(workspace, rid, "completed")
+    evidence["numeric_manifest"] = numeric_rel
+    write(evidence_rel, evidence)
+
+    sql.write_text("SELECT 0 AS amount;", encoding="utf-8")
+    with pytest.raises(ValueError, match="SQL_HASH_MISMATCH"):
+        finish_run(workspace, rid, "completed")
+    sql.write_text("SELECT period, platform, metric, amount FROM synthetic_fixture;", encoding="utf-8")
+    assert show_run(workspace, rid)["status"] == "running"
+    finished = finish_run(workspace, rid, "completed")
+    delivery = finished["delivery_verifications"]["deliver_report"]
+    assert finished["numeric_verifications"]["deliver_report"]["summary"]["passed"] == 3
+    assert delivery["data_quality"]["ok"]
+    assert delivery["evidence"]["claims"][0]["semantic_correctness"] == "not_assessed"
+    assert delivery["data_quality"]["query_receipts"]["ads"]["execution_metadata"]["evidence_level"] == "agent_reported"
+    for verdict in (delivery["data_quality"], delivery["evidence"], delivery["data_quality"]["query_receipts"]["ads"]):
+        snapshot = workspace / verdict["manifest_snapshot_path"]
+        assert hashlib.sha256(snapshot.read_bytes()).hexdigest() == verdict["manifest_sha256"]
