@@ -3,6 +3,7 @@ name: workspace-manager
 description: Initialize, inspect, and organize a local Wanba Business OS workspace; export or update reusable Skills safely.
 metadata:
   version: "1.3.0"
+  min_wbo_version: "0.3.2"
 ---
 # Workspace Manager
 

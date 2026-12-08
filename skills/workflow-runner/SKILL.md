@@ -3,6 +3,7 @@ name: workflow-runner
 description: Execute a saved WBO workflow with typed inputs, exact CLI commands, immutable snapshots, human approval and verified outputs.
 metadata:
   version: "2.0.0"
+  min_wbo_version: "0.3.2"
 ---
 # Workflow Runner
 

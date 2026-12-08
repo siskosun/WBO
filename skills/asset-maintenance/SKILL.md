@@ -3,6 +3,7 @@ name: asset-maintenance
 description: Review and maintain WBO knowledge notes, Skills, Workflows, and templates; identify stale, duplicate, or conflicting assets.
 metadata:
   version: "1.4.0"
+  min_wbo_version: "0.3.2"
 ---
 # Asset Maintenance
 

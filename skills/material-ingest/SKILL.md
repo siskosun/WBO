@@ -3,6 +3,7 @@ name: material-ingest
 description: Ingest historical or new documents into a WBO workspace, preserve provenance, and compile source-linked knowledge.
 metadata:
   version: "1.3.0"
+  min_wbo_version: "0.3.2"
 ---
 # Material Ingest
 

@@ -3,6 +3,7 @@ name: campaign-planning
 description: Design an operational campaign using historical evidence, audience needs, mechanics, budget constraints, risks, and measurable outcomes.
 metadata:
   version: "1.0.0"
+  min_wbo_version: "0.3.2"
 ---
 # Campaign Planning
 

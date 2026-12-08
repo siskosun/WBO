@@ -3,6 +3,7 @@ name: test-case-generation
 description: Turn product requirements into traceable, risk-based manual and automated test cases.
 metadata:
   version: "1.0.0"
+  min_wbo_version: "0.3.2"
 ---
 # Test Case Generation
 
