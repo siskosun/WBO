@@ -1,0 +1,28 @@
+schema_version: 1
+report: outputs/acquisition-report.md
+
+inputs:
+  spend:
+    # Use the archived original path returned by wbo ingest.
+    path: materials/src-REPLACE/versions/REPLACE/original.csv
+    # Exact SHA-256 returned by wbo ingest.
+    sha256: REPLACE_WITH_64_CHARACTER_SHA256
+    locator:
+      row: 1
+      column: spend
+
+  registrations:
+    path: materials/src-REPLACE/versions/REPLACE/original.csv
+    sha256: REPLACE_WITH_64_CHARACTER_SHA256
+    locator:
+      row: 2
+      column: registrations
+
+checks:
+  - id: registration-cpa
+    expression: spend / registrations
+    unit: 元/注册
+    decimals: 2
+    expected_display: "12.35"
+    # Exact, unique text fragment in the report. Include the displayed number and unit.
+    report_anchor: "注册单价：12.35元/注册"

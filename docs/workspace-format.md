@@ -51,3 +51,13 @@ claims:
           raw_heading: "## Pricing"
           quote: "Standard plan price is 120 dollars"
 ```
+
+## Report number validation
+
+WBO can check report numbers against registered source data and an explicit arithmetic specification. Create a YAML sidecar and run `wbo report validate outputs/report-check.yaml`. The validator performs three separate checks: (1) every numeric input points to an archived original under `materials/`, its SHA-256 matches the source registry, and the complete registered source version passes deep integrity verification; (2) a restricted arithmetic expression calculates the expected result using `Decimal` and `ROUND_HALF_UP`; (3) the exact `report_anchor` appears once in the report, contains the `expected_display` as a numeric token exactly once, and includes the declared `unit`.
+
+Supported numeric input sources are CSV (1-based data row after the header plus column name), JSON (RFC 6901 JSON Pointer), and XLSX/XLSM (sheet and cell). Supported report formats are Markdown, TXT and DOCX. XLSX and DOCX require the optional extraction dependencies. XLSX formula cells are read from their saved cached values; WBO does not recalculate workbook formulas. The arithmetic language supports numeric literals, named inputs, parentheses, unary signs, addition, subtraction, multiplication, division, floor division, modulo and bounded integer powers. It does not execute Python or arbitrary code.
+
+Each check must state its unit and a unique exact report anchor. The unit is a declared label, not automatic dimensional analysis; the author must ensure source units and conversions are consistent. The validator proves that the pinned inputs, formula, expected display and report fragment agree. It does not prove that the source data was collected correctly, that the chosen formula is the right business definition, or that the conclusion is causally valid. A passed check must not be described as proof of overall report accuracy. Never weaken a check merely to obtain a pass; correct the report or the evidence-backed specification.
+
+A starter file is available at `templates/report-validation.example.yaml`. Replace every placeholder with the archived source path, exact SHA-256, source locator, formula, unit and report anchor before running the validator.

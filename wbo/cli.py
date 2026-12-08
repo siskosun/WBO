@@ -12,6 +12,7 @@ from .manifest import scan_sources
 from .runs import approve_step,finish_run,list_runs,record_step,start_run,show_run,anchor_runs
 from .search import search_workspace
 from .validate import validate_workspace
+from .report_validation import validate_report_numbers
 from .workflow import list_workflows,load_workflow
 from .util import sha256_file
 from .workspace import builtin_skills,init_workspace,resolve_workspace
@@ -32,6 +33,8 @@ def _parser():
     item=commands.add_parser("query");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--limit",type=int,default=10);item.add_argument("--include-raw",action="store_true")
     item=commands.add_parser("lint");item.add_argument("-w","--workspace");item.add_argument("--strict",action="store_true");item.add_argument("--strict-drift",action="store_true")
     item=commands.add_parser("correct");item.add_argument("fact");item.add_argument("-w","--workspace");item.add_argument("--stale");item.add_argument("--target");item.add_argument("--replacement");item.add_argument("--apply",action="store_true")
+    report=commands.add_parser("report");rp=report.add_subparsers(dest="report_command",required=True)
+    item=rp.add_parser("validate");item.add_argument("spec");item.add_argument("-w","--workspace")
     note=commands.add_parser("note");ns=note.add_subparsers(dest="note_command",required=True)
     item=ns.add_parser("new");item.add_argument("title");item.add_argument("-w","--workspace");item.add_argument("--type",dest="note_type",choices=("source-summary","entity","concept","pattern","method","decision","synthesis"),default="concept");item.add_argument("--source",action="append");item.add_argument("--description");item.add_argument("--tag",action="append",default=[])
     review=commands.add_parser("review");rv=review.add_subparsers(dest="review_command",required=True)
@@ -111,6 +114,8 @@ def main(argv=None):
             _emit(payload);return code
         if args.command=="validate":
             result=validate_workspace(workspace,args.check_secrets,args.deep);_emit(result);return 0 if result["ok"] else 1
+        if args.command=="report" and args.report_command=="validate":
+            result=validate_report_numbers(workspace,args.spec);_emit(result);return 0 if result["ok"] else 1
         if args.command=="skills":
             if args.skills_command=="list":
                 _emit([{"name":p.parent.name,"path":p.parent.relative_to(workspace).as_posix()} for p in sorted((workspace/"skills").glob("*/SKILL.md"))]);return 0

@@ -1,6 +1,6 @@
 # Wanba Business OS (WBO)
 
-WBO 0.3.1 is a local-first workspace for retaining work knowledge, reusable Agent Skills, and repeatable Workflows. It is designed for one-person use and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
+WBO 0.4.0 is a local-first workspace for retaining work knowledge, reusable Agent Skills, and repeatable Workflows. It is designed for one-person use and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
 
 ## Quick start
 
@@ -14,6 +14,7 @@ python -m venv .venv
 # macOS/Linux: source .venv/bin/activate
 python -m pip install -e ".[dev,extract]"
 wbo init ~/Wanba-Workspace
+# Optional Obsidian reading preset: wbo init ~/Wanba-Workspace --obsidian
 wbo status -w ~/Wanba-Workspace
 wbo validate -w ~/Wanba-Workspace
 ```
@@ -50,7 +51,7 @@ Required inputs must be supplied. Use the immutable workflow and path-input snap
 ## Main commands
 
 ```bash
-wbo init <path>
+wbo init <path> [--obsidian]
 wbo status -w <workspace>
 wbo scan -w <workspace>
 wbo scan -w <workspace> --deep
@@ -66,6 +67,7 @@ wbo lint -w <workspace> --strict
 wbo correct "new fact" --stale "old claim" -w <workspace>
 wbo validate -w <workspace> --check-secrets
 wbo validate -w <workspace> --deep
+wbo report validate outputs/report-check.yaml -w <workspace>
 wbo skills list -w <workspace>
 wbo skills check -w <workspace>
 wbo skills update material-ingest -w <workspace>
@@ -85,6 +87,10 @@ wbo lint runs against a temporary copy of wiki/ and the root index/audit files; 
 
 Corrections preview by default. Only add `--apply` after reviewing the proposed diff and supply an explicit `--stale` claim. WBO runs upstream correction in a disposable wiki copy and writes back only eligible existing notes, with backup and concurrent-change checks. Source summaries, indexes, original materials and raw extractions are protected from correction writeback.
 
+## Report number validation
+
+For decision-driving numbers in a report, create a sidecar from templates/report-validation.example.yaml and run `wbo report validate <spec.yaml>`. Each input must point to a registered archived original with its exact SHA-256 and a CSV, JSON or XLSX locator. A restricted arithmetic expression recalculates the value; the exact report fragment must contain the calculated display and declared unit. Markdown, TXT and DOCX reports are supported. See docs/workspace-format.md for the schema and limitations. A pass establishes agreement between pinned inputs, formula and rendered text; it does not prove that the source data or metric definition is correct.
+
 ## Workspace layout
 
 - `inbox/`, `materials/`: unprocessed source files and preserved originals.
@@ -97,11 +103,11 @@ Corrections preview by default. Only add `--apply` after reviewing the proposed 
 - `.wbo/`: local configuration, backups, and append-only workflow run events.
 - `manifests/`, `logs/`: local source inventory and ingestion receipts.
 
-WBO init installs six core Skills, three starter Skills, three example Workflows, and templates. It is additive and does not overwrite existing files. It adds ignore rules for local/private workspace data to the workspace .gitignore.
+WBO init installs seven core Skills, three starter Skills, three example Workflows, and templates. Use `wbo init <path> --obsidian` to merge the optional Obsidian reading preset without overwriting existing settings. It is additive and does not overwrite existing files. It adds ignore rules for local/private workspace data to the workspace .gitignore.
 
 ## Included Skills
 
-Core: workspace-manager, material-ingest, knowledge-query, work-distill, asset-maintenance, workflow-runner.
+Core: workspace-manager, material-ingest, knowledge-query, work-distill, asset-maintenance, workflow-runner, report-number-audit.
 
 Starter examples: campaign-planning, test-case-generation, resource-management.
 
