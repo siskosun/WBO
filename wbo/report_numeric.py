@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 
+from .metrics import enforce_metric_contract, load_metrics_catalog
 from .source_registry import find_source, find_version, load_registry, verify_version
 from .util import safe_path, sha256_file
 
@@ -525,12 +526,16 @@ def _find_report_value(blocks, target):
     }
 
 
-def _validate_check(check, blocks, sources):
+def _validate_check(check, blocks, sources, *, metrics_map=None, require_metrics=False, disabled_plugins=()):
     if not isinstance(check, dict):
         raise ValueError("Check definition must be a mapping")
     check_id = check.get("id")
     if not isinstance(check_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", check_id):
         raise ValueError("Each check must have a unique id using letters, numbers, dot, underscore or hyphen")
+    if require_metrics and not check.get("metric_id"):
+        raise ValueError(f"Check {check_id!r} must bind an authoritative metric_id when require_metrics is true")
+    if check.get("metric_id") is not None:
+        check = enforce_metric_contract(check, metrics_map or {}, disabled_plugin_ids=disabled_plugins)
     inputs = check.get("inputs")
     if not isinstance(inputs, dict) or not inputs:
         raise ValueError(f"Check {check_id!r} must define a non-empty inputs mapping")
@@ -568,7 +573,7 @@ def _validate_check(check, blocks, sources):
     difference = actual - rounded_expected
     passed = abs(difference) <= tolerance
     return {
-        "id": check_id, "status": "passed" if passed else "failed",
+        "id": check_id, "metric_id": check.get("metric_id"), "status": "passed" if passed else "failed",
         "formula": check["formula"], "inputs": input_details,
         "expected_raw": str(expected), "expected_rounded": str(rounded_expected),
         "actual": str(actual), "difference": str(difference), "tolerance": str(tolerance),
@@ -651,9 +656,26 @@ def validate_report_manifest(workspace, manifest_path, *, require_pinned_sources
             except Exception as exc:
                 result["errors"].append(f"Source {source_id!r}: {exc}")
 
+        require_metrics = manifest.get("require_metrics", False)
+        if not isinstance(require_metrics, bool):
+            raise ValueError("Manifest require_metrics must be boolean")
+
         checks = manifest.get("checks")
         if not isinstance(checks, list) or not checks:
             raise ValueError("Manifest checks must be a non-empty list")
+
+        metrics_catalog = load_metrics_catalog(workspace)
+        try:
+            from .plugins import disabled_plugin_ids
+
+            disabled_plugins = disabled_plugin_ids(workspace)
+        except ImportError:
+            disabled_plugins = ()
+        uses_metrics = require_metrics or any(isinstance(c, dict) and c.get("metric_id") is not None for c in checks)
+        if uses_metrics and metrics_catalog["errors"]:
+            for err in metrics_catalog["errors"]:
+                result["errors"].append(f"Metrics catalog: {err}")
+
         seen_ids = set()
         for check in checks:
             check_id = check.get("id") if isinstance(check, dict) else None
@@ -663,7 +685,14 @@ def validate_report_manifest(workspace, manifest_path, *, require_pinned_sources
             if isinstance(check_id, str):
                 seen_ids.add(check_id)
             try:
-                item = _validate_check(check, blocks, sources)
+                item = _validate_check(
+                    check,
+                    blocks,
+                    sources,
+                    metrics_map=metrics_catalog["metrics"],
+                    require_metrics=require_metrics,
+                    disabled_plugins=disabled_plugins,
+                )
                 result["checks"].append(item)
                 if item["status"] != "passed":
                     result["errors"].append(f"Check {item['id']}: {item['message']}")

@@ -197,6 +197,10 @@ def validate_workspace(workspace,check_secrets=False,deep=False):
                 if current in seen:
                     errors.append({'path':relative,'message':'claim {} creates a supersedes cycle'.format(ident)});break
                 seen.add(current);current=chain[current]
+    from .metrics import load_metrics_catalog
+    metrics_state=load_metrics_catalog(workspace)
+    for message in metrics_state["errors"]:
+        errors.append({"path":"metrics","message":message})
     from .report_numeric import validate_report_manifest
     report_manifests=[]
     for folder in ("report-checks","outputs"):

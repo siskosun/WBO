@@ -9,6 +9,7 @@ from .review import list_reviews,resolve_review
 from .notes import create_note
 from .kc import run as run_kc,script_path,correct_workspace,lint_workspace
 from .manifest import scan_sources
+from .metrics import load_metrics_catalog
 from .runs import approve_step,finish_run,list_runs,record_step,start_run,show_run,anchor_runs
 from .search import search_workspace
 from .validate import validate_workspace
@@ -34,6 +35,10 @@ def _parser():
     item=commands.add_parser("lint");item.add_argument("-w","--workspace");item.add_argument("--strict",action="store_true");item.add_argument("--strict-drift",action="store_true")
     report=commands.add_parser("report");rp=report.add_subparsers(dest="report_command",required=True)
     item=rp.add_parser("validate");item.add_argument("manifest");item.add_argument("--require-pinned",action="store_true");item.add_argument("-w","--workspace")
+    metrics=commands.add_parser("metrics");mt=metrics.add_subparsers(dest="metrics_command",required=True)
+    item=mt.add_parser("list");item.add_argument("-w","--workspace")
+    item=mt.add_parser("show");item.add_argument("metric_id");item.add_argument("-w","--workspace")
+    item=mt.add_parser("validate");item.add_argument("-w","--workspace")
     item=commands.add_parser("correct");item.add_argument("fact");item.add_argument("-w","--workspace");item.add_argument("--stale");item.add_argument("--target");item.add_argument("--replacement");item.add_argument("--apply",action="store_true")
     note=commands.add_parser("note");ns=note.add_subparsers(dest="note_command",required=True)
     item=ns.add_parser("new");item.add_argument("title");item.add_argument("-w","--workspace");item.add_argument("--type",dest="note_type",choices=("source-summary","entity","concept","pattern","method","decision","synthesis"),default="concept");item.add_argument("--source",action="append");item.add_argument("--description");item.add_argument("--tag",action="append",default=[])
@@ -114,6 +119,17 @@ def main(argv=None):
             _emit(payload);return code
         if args.command=="report":
             result=validate_report_manifest(workspace,args.manifest,require_pinned_sources=args.require_pinned);_emit(result);return 0 if result["ok"] else 1
+        if args.command=="metrics":
+            catalog=load_metrics_catalog(workspace)
+            if args.metrics_command=="validate":
+                _emit({"ok":catalog["ok"],"count":len(catalog["metrics"]),"errors":catalog["errors"]});return 0 if catalog["ok"] else 1
+            if not catalog["ok"]:
+                raise ValueError("; ".join(catalog["errors"]))
+            if args.metrics_command=="list":
+                _emit([catalog["metrics"][k] for k in sorted(catalog["metrics"])]);return 0
+            item=catalog["metrics"].get(args.metric_id)
+            if item is None:raise ValueError(f"Unknown metric ID: {args.metric_id}")
+            _emit(item);return 0
         if args.command=="validate":
             result=validate_workspace(workspace,args.check_secrets,args.deep);_emit(result);return 0 if result["ok"] else 1
         if args.command=="skills":
