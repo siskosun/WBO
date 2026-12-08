@@ -127,3 +127,96 @@ def test_approval_risk_metadata_is_validated():
     errors=validate_workflow(base)
     assert any("risk_level" in error for error in errors)
     assert any("impact" in error for error in errors)
+
+
+def test_finish_run_enforces_numeric_delivery_gate(tmp_path):
+    import hashlib
+    import yaml
+    workspace=tmp_path/"workspace";init_workspace(workspace)
+    source=workspace/"materials"/"spend.csv"
+    source.write_text("channel,amount\ndouyin,12\n",encoding="utf-8")
+    source_sha=hashlib.sha256(source.read_bytes()).hexdigest()
+    wf=workspace/"workflows"/"report-gate.yaml"
+    wf.write_text("""id: report-gate
+name: Report Gate
+version: 1.0.0
+description: Require numeric validation before run completion
+steps:
+  - id: deliver
+    type: output
+    path: outputs/report.md
+    require_numeric_check: true
+""",encoding="utf-8")
+    started=start_run(workspace,"report-gate.yaml")
+    rid=started["run_id"]
+    report_rel=started["resolved_outputs"]["deliver"]
+    manifest_rel=started["resolved_numeric_manifests"]["deliver"]
+    report_file=workspace/report_rel
+    manifest_file=workspace/manifest_rel
+    report_file.parent.mkdir(parents=True,exist_ok=True)
+
+    record_step(workspace,rid,"deliver","started")
+    report_file.write_text("# Report\n\nSpend: 13 元\n",encoding="utf-8")
+    record_step(workspace,rid,"deliver","completed")
+
+    # 1. Missing manifest blocks finish
+    with pytest.raises(ValueError,match="Missing required numeric check manifest"):
+        finish_run(workspace,rid,"completed")
+
+    # 2. Manifest pointing to another report blocks finish
+    other_report=workspace/"outputs"/"other.md"
+    other_report.write_text("# Other\n\nSpend: 12 元\n",encoding="utf-8")
+    manifest_data={
+        "schema_version":1,
+        "report":{"path":"outputs/other.md"},
+        "sources":{"spend":{"path":"materials/spend.csv","sha256":source_sha}},
+        "checks":[{
+            "id":"spend_total",
+            "target":{"anchor":"Spend: "},
+            "unit":"元",
+            "inputs":{"val":{"source":"spend","column":"amount","filters":{"channel":"douyin"},"aggregation":"sum","expected_rows":1}},
+            "formula":"val",
+            "decimals":0,
+        }],
+    }
+    manifest_file.write_text(yaml.safe_dump(manifest_data,allow_unicode=True,sort_keys=False),encoding="utf-8")
+    with pytest.raises(ValueError,match="does not match expected deliverable"):
+        finish_run(workspace,rid,"completed")
+
+    # 3. Value mismatch (source=12, report=13) blocks finish
+    manifest_data["report"]["path"]=report_rel
+    manifest_file.write_text(yaml.safe_dump(manifest_data,allow_unicode=True,sort_keys=False),encoding="utf-8")
+    with pytest.raises(ValueError,match="Value mismatch"):
+        finish_run(workspace,rid,"completed")
+
+    # 4. Modifying report after step completion without re-recording blocks finish
+    report_file.write_text("# Report\n\nSpend: 12 元\n",encoding="utf-8")
+    with pytest.raises(ValueError,match="changed"):
+        finish_run(workspace,rid,"completed")
+
+    # 5. Clean rerun with unpinned source blocks finish, then pinned source passes and binds receipt
+    started2=start_run(workspace,"report-gate.yaml")
+    rid2=started2["run_id"]
+    rep2_rel=started2["resolved_outputs"]["deliver"]
+    man2_rel=started2["resolved_numeric_manifests"]["deliver"]
+    rep2=workspace/rep2_rel;rep2.parent.mkdir(parents=True,exist_ok=True)
+    rep2.write_text("# Report\n\nSpend: 12 元\n",encoding="utf-8")
+    record_step(workspace,rid2,"deliver","started")
+    record_step(workspace,rid2,"deliver","completed")
+
+    manifest_data["report"]["path"]=rep2_rel
+    manifest_data["sources"]["spend"].pop("sha256")
+    (workspace/man2_rel).write_text(yaml.safe_dump(manifest_data,allow_unicode=True,sort_keys=False),encoding="utf-8")
+    with pytest.raises(ValueError,match="version-pinned"):
+        finish_run(workspace,rid2,"completed")
+
+    manifest_data["sources"]["spend"]["sha256"]=source_sha
+    (workspace/man2_rel).write_text(yaml.safe_dump(manifest_data,allow_unicode=True,sort_keys=False),encoding="utf-8")
+    done=finish_run(workspace,rid2,"completed")
+    assert done["status"]=="completed"
+    receipt=done["numeric_verifications"]["deliver"]
+    assert receipt["report_path"]==rep2_rel
+    assert receipt["report_sha256"]==hashlib.sha256(rep2.read_bytes()).hexdigest()
+    assert receipt["manifest_sha256"]==hashlib.sha256((workspace/man2_rel).read_bytes()).hexdigest()
+    assert receipt["sources"]["spend"]["sha256"]==source_sha
+    assert (workspace/receipt["manifest_snapshot_path"]).is_file()

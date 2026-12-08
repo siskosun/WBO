@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import ast
 import csv
+import io
 import re
+import tokenize
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from pathlib import Path
 
 import yaml
 
+from .metrics import enforce_metric_contract, load_metrics_catalog
+from .source_registry import find_source, find_version, load_registry, verify_version
 from .util import safe_path, sha256_file
 
 MAX_FILE_BYTES = 100 * 1024 * 1024
@@ -113,9 +117,58 @@ def _headers_and_rows(path, config):
     raise ValueError(f"Unsupported source format: {suffix or '(no extension)'}; use CSV, TSV or XLSX")
 
 
+DECIMAL_LITERAL_RE = re.compile(
+    r"(?:[0-9]+(?:_[0-9]+)*(?:\.[0-9]+(?:_[0-9]+)*)?|\.[0-9]+(?:_[0-9]+)*)(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?"
+)
+ALLOWED_FORMULA_OPS = {"+", "-", "*", "/", "(", ")"}
+
+
 def _load_source(workspace, source_id, config):
-    if not isinstance(config, dict) or not isinstance(config.get("path"), str):
-        raise ValueError(f"Source {source_id!r} must define a workspace-relative path")
+    if not isinstance(config, dict):
+        raise ValueError(f"Source {source_id!r} must be a mapping")
+    if "source_id" in config or "version" in config:
+        reg_source_id = config.get("source_id")
+        reg_version = config.get("version")
+        if not isinstance(reg_source_id, str) or not reg_source_id.strip() or not isinstance(reg_version, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", reg_version):
+            raise ValueError(f"Source {source_id!r} must define valid source_id and 64-hex version")
+        reg_version = reg_version.lower()
+        registry = load_registry(workspace)
+        src_record = find_source(registry, reg_source_id)
+        if src_record is None:
+            raise ValueError(f"Source {source_id!r} references unknown registered source_id: {reg_source_id!r}")
+        ver_record = find_version(src_record, reg_version)
+        if ver_record is None:
+            raise ValueError(f"Source {source_id!r} references unknown version {reg_version[:12]} for {reg_source_id}")
+        ver_errors = verify_version(workspace, ver_record)
+        if ver_errors:
+            raise ValueError("; ".join(ver_errors))
+        archived_rel = ver_record["original_path"]
+        path = safe_path(workspace, archived_rel)
+        if "path" in config and config["path"] is not None:
+            if not isinstance(config["path"], str) or Path(config["path"]).is_absolute():
+                raise ValueError(f"Source {source_id!r} path must be workspace-relative")
+            if safe_path(workspace, Path(config["path"])).resolve() != path.resolve():
+                raise ValueError(
+                    f"Source {source_id!r} path {config['path']!r} does not match registered version path {archived_rel!r}"
+                )
+        if config.get("sha256") is not None:
+            if not isinstance(config["sha256"], str) or config["sha256"].lower() != reg_version:
+                raise ValueError(f"Source {source_id!r} sha256 does not match registered version {reg_version}")
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise ValueError(f"Source file exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB: {archived_rel}")
+        headers, rows = _headers_and_rows(path, config)
+        return {
+            "path": archived_rel,
+            "sha256": reg_version,
+            "pinned": True,
+            "registry_source_id": reg_source_id,
+            "registry_version": reg_version,
+            "headers": headers,
+            "rows": rows,
+        }
+
+    if not isinstance(config.get("path"), str):
+        raise ValueError(f"Source {source_id!r} must define a workspace-relative path or registered source_id+version")
     raw_path = Path(config["path"])
     if raw_path.is_absolute():
         raise ValueError(f"Source {source_id!r} path must be workspace-relative")
@@ -132,7 +185,7 @@ def _load_source(workspace, source_id, config):
         if digest.lower() != expected_digest.lower():
             raise ValueError(f"Source hash mismatch for {config['path']}: expected {expected_digest}, got {digest}")
     headers, rows = _headers_and_rows(path, config)
-    return {"path": config["path"], "sha256": digest, "headers": headers, "rows": rows}
+    return {"path": config["path"], "sha256": digest, "pinned": expected_digest is not None, "headers": headers, "rows": rows}
 
 
 def _aggregate_input(name, config, sources):
@@ -180,48 +233,98 @@ def _aggregate_input(name, config, sources):
         if len(selected) != expected_rows:
             raise ValueError(f"Input {name!r} matched {len(selected)} rows; expected_rows={expected_rows}")
 
-    if aggregation == "count":
-        result = Decimal(len(selected))
-    elif aggregation == "count_distinct":
-        distinct = {_filter_text(row.get(column)) for row in selected if _filter_text(row.get(column))}
-        result = Decimal(len(distinct))
-    elif aggregation == "first":
-        if len(selected) != 1:
-            raise ValueError(f"Input {name!r} uses first but matched {len(selected)} rows; add filters or use an aggregation")
-        result = _decimal(selected[0].get(column), f"Input {name} column {column}")
-    else:
-        values = [_decimal(row.get(column), f"Input {name} column {column}") for row in selected]
-        if aggregation == "sum":
-            result = sum(values, Decimal(0))
-        elif aggregation == "avg":
-            result = sum(values, Decimal(0)) / Decimal(len(values))
-        elif aggregation == "min":
-            result = min(values)
+    with localcontext() as ctx:
+        ctx.prec = 38
+        if aggregation == "count":
+            result = Decimal(len(selected))
+        elif aggregation == "count_distinct":
+            distinct = {_filter_text(row.get(column)) for row in selected if _filter_text(row.get(column))}
+            result = Decimal(len(distinct))
+        elif aggregation == "first":
+            if len(selected) != 1:
+                raise ValueError(f"Input {name!r} uses first but matched {len(selected)} rows; add filters or use an aggregation")
+            result = _decimal(selected[0].get(column), f"Input {name} column {column}")
         else:
-            result = max(values)
+            values = [_decimal(row.get(column), f"Input {name} column {column}") for row in selected]
+            if aggregation == "sum":
+                result = sum(values, Decimal(0))
+            elif aggregation == "avg":
+                result = sum(values, Decimal(0)) / Decimal(len(values))
+            elif aggregation == "min":
+                result = min(values)
+            else:
+                result = max(values)
 
-    return result, {
+    lineage = {
         "kind": "source", "source": source_id, "path": source["path"],
         "sha256": source["sha256"], "column": column, "aggregation": aggregation,
         "filters": filters, "matched_rows": len(selected), "value": str(result),
     }
+    if source.get("registry_source_id"):
+        lineage["registry_source_id"] = source["registry_source_id"]
+        lineage["registry_version"] = source["registry_version"]
+    return result, lineage
 
 
-def _eval_node(node, values):
+def parse_formula_ast(formula):
+    if not isinstance(formula, str) or not formula.strip() or len(formula) > 512:
+        raise ValueError("Each check must define a formula of at most 512 characters")
+    literals = {}
+    rewritten = []
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(formula).readline))
+    except tokenize.TokenError as exc:
+        raise ValueError(f"Invalid formula: {exc}") from None
+    for tok in tokens:
+        if tok.type in {tokenize.ENCODING, tokenize.NEWLINE, tokenize.NL, tokenize.ENDMARKER}:
+            continue
+        if tok.type == tokenize.NUMBER:
+            if not DECIMAL_LITERAL_RE.fullmatch(tok.string):
+                raise ValueError(f"Formula contains unsupported numeric literal: {tok.string!r}")
+            placeholder = f"__lit_{len(literals)}"
+            literals[placeholder] = Decimal(tok.string.replace("_", ""))
+            rewritten.append(placeholder)
+        elif tok.type == tokenize.NAME:
+            if tok.string.startswith("__lit_"):
+                raise ValueError(f"Reserved identifier in formula: {tok.string}")
+            rewritten.append(tok.string)
+        elif tok.type == tokenize.OP and tok.string in ALLOWED_FORMULA_OPS:
+            rewritten.append(tok.string)
+        else:
+            raise ValueError("Formula supports only numeric literals, input names, parentheses and + - * / operators")
+    if not rewritten:
+        raise ValueError("Each check must define a non-empty formula")
+    try:
+        tree = ast.parse(" ".join(rewritten), mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"Invalid formula: {exc.msg}") from None
+    nodes = list(ast.walk(tree))
+    if len(nodes) > 100:
+        raise ValueError("Formula is too complex")
+    for node in nodes:
+        if not isinstance(
+            node,
+            (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Name, ast.Load, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.UAdd, ast.USub),
+        ):
+            raise ValueError("Formula supports only numeric literals, input names, parentheses and + - * / operators")
+    return tree, literals
+
+
+def _eval_node(node, values, literals):
     if isinstance(node, ast.Expression):
-        return _eval_node(node.body, values)
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
-        return Decimal(str(node.value))
+        return _eval_node(node.body, values, literals)
     if isinstance(node, ast.Name):
+        if node.id in literals:
+            return literals[node.id]
         if node.id not in values:
             raise ValueError(f"Formula references an undefined input: {node.id}")
         return values[node.id]
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-        value = _eval_node(node.operand, values)
+        value = _eval_node(node.operand, values, literals)
         return value if isinstance(node.op, ast.UAdd) else -value
     if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
-        left = _eval_node(node.left, values)
-        right = _eval_node(node.right, values)
+        left = _eval_node(node.left, values, literals)
+        right = _eval_node(node.right, values, literals)
         if isinstance(node.op, ast.Add):
             return left + right
         if isinstance(node.op, ast.Sub):
@@ -235,16 +338,8 @@ def _eval_node(node, values):
 
 
 def _evaluate_formula(formula, values):
-    if not isinstance(formula, str) or not formula.strip() or len(formula) > 512:
-        raise ValueError("Each check must define a formula of at most 512 characters")
-    try:
-        tree = ast.parse(formula, mode="eval")
-    except SyntaxError as exc:
-        raise ValueError(f"Invalid formula: {exc.msg}") from None
-    nodes = list(ast.walk(tree))
-    if len(nodes) > 100:
-        raise ValueError("Formula is too complex")
-    used = {node.id for node in nodes if isinstance(node, ast.Name)}
+    tree, literals = parse_formula_ast(formula)
+    used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and node.id not in literals}
     missing = sorted(used - set(values))
     unused = sorted(set(values) - used)
     if missing:
@@ -252,7 +347,9 @@ def _evaluate_formula(formula, values):
     if unused:
         raise ValueError(f"Formula has unused inputs: {unused}")
     try:
-        result = _eval_node(tree, values)
+        with localcontext() as ctx:
+            ctx.prec = 38
+            result = _eval_node(tree, values, literals)
     except (InvalidOperation, ZeroDivisionError) as exc:
         raise ValueError(f"Formula calculation failed: {exc}") from None
     if not result.is_finite():
@@ -278,6 +375,27 @@ def _markdown_blocks(text):
     return blocks
 
 
+def _docx_table_blocks(table):
+    blocks = []
+    for row in table.rows:
+        unique_cells = []
+        seen_tcs = []
+        for cell in row.cells:
+            tc = getattr(cell, "_tc", None)
+            if tc is not None and any(tc is existing for existing in seen_tcs):
+                continue
+            if tc is not None:
+                seen_tcs.append(tc)
+            unique_cells.append(cell)
+        value = " | ".join(cell.text.replace("\n", " ") for cell in unique_cells)
+        if value.strip(" |"):
+            blocks.append(value)
+        for cell in unique_cells:
+            for nested in getattr(cell, "tables", ()):
+                blocks.extend(_docx_table_blocks(nested))
+    return blocks
+
+
 def _docx_blocks(path):
     try:
         from docx import Document
@@ -295,11 +413,7 @@ def _docx_blocks(path):
             if value.strip():
                 blocks.append(value)
         elif isinstance(child, CT_Tbl):
-            table = Table(child, document)
-            for row in table.rows:
-                value = " | ".join(cell.text.replace("\n", " ") for cell in row.cells)
-                if value.strip():
-                    blocks.append(value)
+            blocks.extend(_docx_table_blocks(Table(child, document)))
     return blocks
 
 
@@ -412,19 +526,23 @@ def _find_report_value(blocks, target):
     }
 
 
-def _validate_check(check, blocks, sources):
+def _validate_check(check, blocks, sources, *, metrics_map=None, require_metrics=False, disabled_plugins=()):
     if not isinstance(check, dict):
         raise ValueError("Check definition must be a mapping")
     check_id = check.get("id")
     if not isinstance(check_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", check_id):
         raise ValueError("Each check must have a unique id using letters, numbers, dot, underscore or hyphen")
+    if require_metrics and not check.get("metric_id"):
+        raise ValueError(f"Check {check_id!r} must bind an authoritative metric_id when require_metrics is true")
+    if check.get("metric_id") is not None:
+        check = enforce_metric_contract(check, metrics_map or {}, disabled_plugin_ids=disabled_plugins)
     inputs = check.get("inputs")
     if not isinstance(inputs, dict) or not inputs:
         raise ValueError(f"Check {check_id!r} must define a non-empty inputs mapping")
     values = {}
     input_details = {}
     for name, config in inputs.items():
-        if not isinstance(name, str) or not name.isidentifier():
+        if not isinstance(name, str) or not name.isidentifier() or name.startswith("__lit_"):
             raise ValueError(f"Invalid input name in check {check_id!r}: {name!r}")
         values[name], input_details[name] = _aggregate_input(name, config, sources)
     expected = _evaluate_formula(check.get("formula"), values)
@@ -455,7 +573,7 @@ def _validate_check(check, blocks, sources):
     difference = actual - rounded_expected
     passed = abs(difference) <= tolerance
     return {
-        "id": check_id, "status": "passed" if passed else "failed",
+        "id": check_id, "metric_id": check.get("metric_id"), "status": "passed" if passed else "failed",
         "formula": check["formula"], "inputs": input_details,
         "expected_raw": str(expected), "expected_rounded": str(rounded_expected),
         "actual": str(actual), "difference": str(difference), "tolerance": str(tolerance),
@@ -465,11 +583,11 @@ def _validate_check(check, blocks, sources):
     }
 
 
-def validate_report_manifest(workspace, manifest_path):
+def validate_report_manifest(workspace, manifest_path, *, require_pinned_sources=False, expected_report_path=None):
     workspace = Path(workspace).resolve()
     result = {
-        "ok": False, "manifest": str(manifest_path), "report": None,
-        "checks": [], "errors": [], "warnings": [], "summary": {},
+        "ok": False, "manifest": str(manifest_path), "manifest_sha256": None, "report": None,
+        "sources": {}, "checks": [], "errors": [], "warnings": [], "summary": {},
     }
     try:
         manifest_file = safe_path(workspace, manifest_path)
@@ -477,6 +595,8 @@ def validate_report_manifest(workspace, manifest_path):
             raise ValueError(f"Report numeric manifest does not exist: {manifest_path}")
         if manifest_file.stat().st_size > 2 * 1024 * 1024:
             raise ValueError("Report numeric manifest exceeds 2 MB")
+        result["manifest"] = manifest_file.relative_to(workspace).as_posix()
+        result["manifest_sha256"] = sha256_file(manifest_file)
         manifest = yaml.safe_load(manifest_file.read_text(encoding="utf-8"))
         if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
             raise ValueError("Report numeric manifest must be a mapping with schema_version: 1")
@@ -490,11 +610,18 @@ def validate_report_manifest(workspace, manifest_path):
         if report_raw.is_absolute():
             raise ValueError("Report path must be workspace-relative")
         report_file = safe_path(workspace, report_raw)
+        if expected_report_path is not None:
+            expected_file = safe_path(workspace, Path(expected_report_path))
+            if report_file.resolve() != expected_file.resolve():
+                raise ValueError(
+                    f"Manifest report path {report_config['path']!r} does not match expected deliverable "
+                    f"{expected_file.relative_to(workspace).as_posix()!r}"
+                )
         if not report_file.is_file():
             raise ValueError(f"Report file does not exist: {report_config['path']}")
         if report_file.stat().st_size > MAX_FILE_BYTES:
             raise ValueError(f"Report file exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB")
-        result["report"] = {"path": report_config["path"], "sha256": sha256_file(report_file)}
+        result["report"] = {"path": report_file.relative_to(workspace).as_posix(), "sha256": sha256_file(report_file)}
         blocks = _report_blocks(report_file, report_config)
 
         source_configs = manifest.get("sources", {})
@@ -506,17 +633,49 @@ def validate_report_manifest(workspace, manifest_path):
                 result["errors"].append(f"Invalid source id: {source_id!r}")
                 continue
             try:
-                sources[source_id] = _load_source(workspace, source_id, config)
-                if not config.get("sha256"):
-                    result["warnings"].append(
-                        f"Source {source_id!r} is not SHA-256 pinned; record sha256 to lock this data version"
-                    )
+                loaded = _load_source(workspace, source_id, config)
+                sources[source_id] = loaded
+                source_entry = {
+                    "path": loaded["path"],
+                    "sha256": loaded["sha256"],
+                    "pinned": bool(loaded.get("pinned")),
+                }
+                if loaded.get("registry_source_id"):
+                    source_entry["registry_source_id"] = loaded["registry_source_id"]
+                    source_entry["registry_version"] = loaded["registry_version"]
+                result["sources"][source_id] = source_entry
+                if not loaded.get("pinned"):
+                    if require_pinned_sources:
+                        result["errors"].append(
+                            f"Source {source_id!r} must be version-pinned (sha256 or source_id+version) for delivery verification"
+                        )
+                    else:
+                        result["warnings"].append(
+                            f"Source {source_id!r} is not SHA-256 pinned; record sha256 to lock this data version"
+                        )
             except Exception as exc:
                 result["errors"].append(f"Source {source_id!r}: {exc}")
+
+        require_metrics = manifest.get("require_metrics", False)
+        if not isinstance(require_metrics, bool):
+            raise ValueError("Manifest require_metrics must be boolean")
 
         checks = manifest.get("checks")
         if not isinstance(checks, list) or not checks:
             raise ValueError("Manifest checks must be a non-empty list")
+
+        metrics_catalog = load_metrics_catalog(workspace)
+        try:
+            from .plugins import disabled_plugin_ids
+
+            disabled_plugins = disabled_plugin_ids(workspace)
+        except ImportError:
+            disabled_plugins = ()
+        uses_metrics = require_metrics or any(isinstance(c, dict) and c.get("metric_id") is not None for c in checks)
+        if uses_metrics and metrics_catalog["errors"]:
+            for err in metrics_catalog["errors"]:
+                result["errors"].append(f"Metrics catalog: {err}")
+
         seen_ids = set()
         for check in checks:
             check_id = check.get("id") if isinstance(check, dict) else None
@@ -526,7 +685,14 @@ def validate_report_manifest(workspace, manifest_path):
             if isinstance(check_id, str):
                 seen_ids.add(check_id)
             try:
-                item = _validate_check(check, blocks, sources)
+                item = _validate_check(
+                    check,
+                    blocks,
+                    sources,
+                    metrics_map=metrics_catalog["metrics"],
+                    require_metrics=require_metrics,
+                    disabled_plugins=disabled_plugins,
+                )
                 result["checks"].append(item)
                 if item["status"] != "passed":
                     result["errors"].append(f"Check {item['id']}: {item['message']}")

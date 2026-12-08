@@ -52,6 +52,7 @@ def _copy_tree_additive(source,target):
     target.mkdir(parents=True,exist_ok=True)
     for item in source.rglob("*"):
         if not item.is_file() or item.is_symlink():continue
+        if "__pycache__" in item.parts or item.suffix.lower() in {".pyc",".pyo"}:continue
         dest=safe_path(target,item.relative_to(source))
         if not dest.exists():
             dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(item,dest);copied.append(dest.as_posix())

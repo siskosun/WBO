@@ -14,7 +14,7 @@ Use this Skill whenever a report contains decision-relevant numbers that must be
 
 1. Identify the final report and the original data files used to produce its key figures. Do not use the report itself as a source. If data comes from SQL or a dashboard, export the relevant result to CSV, TSV or XLSX and preserve the query, filters and extraction date separately.
 2. Put the check manifest in report-checks/, not in the generated report. Use templates/report-numeric-check.yaml as the starting point.
-3. Define each source with a workspace-relative path. Pin its SHA-256 in the manifest. Use the digest reported by an initial validation run if necessary, then add it to the manifest and rerun.
+3. Bind each source either to a registered source_id and version from manifests/source-registry.json or to a workspace-relative path with an explicit SHA-256 pin. Run wbo metrics list to inspect approved metric contracts; bind metric_id on checks whenever an authoritative metric exists so approved formulas, units, input roles and aligned filter dimensions are enforced.
 4. Create one check for each decision-critical number. Each check must state:
    - a literal report anchor that appears before the number;
    - the number position after the anchor if more than one number follows;

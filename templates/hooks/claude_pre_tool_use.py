@@ -33,7 +33,13 @@ def _protected_path(value):
     parts = [part.casefold() for part in value.replace("\\", "/").split("/") if part not in ("", ".")]
     for index, part in enumerate(parts):
         pair = tuple(parts[index:index + 2])
-        if pair in ((".wbo", "runs.jsonl"), ("manifests", "source-registry.json")):
+        if pair in (
+            (".wbo", "runs.jsonl"),
+            (".wbo", "plugins"),
+            ("manifests", "source-registry.json"),
+            ("manifests", "plugins-lock.json"),
+            ("manifests", "workspace-policy.yaml"),
+        ):
             return True
         if part in ("materials", "raw"):
             return True

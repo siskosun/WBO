@@ -229,3 +229,109 @@ def test_numeric_report_check_requires_at_least_one_input(tmp_path):
     result = validate_report_manifest(root, manifest.relative_to(root))
     assert not result["ok"]
     assert any("non-empty inputs mapping" in error for error in result["errors"])
+
+
+def test_docx_merged_cells_are_deduplicated(tmp_path):
+    docx = pytest.importorskip("docx")
+    root, manifest, _, data = _workspace(tmp_path)
+    report_docx = root / "outputs" / "merged.docx"
+    document = docx.Document()
+    table = document.add_table(rows=2, cols=3)
+    merged = table.cell(0, 0).merge(table.cell(0, 2))
+    merged.text = "8月钓钓乐净收入：30.3 万元"
+    table.cell(1, 0).text = "备注"
+    document.save(report_docx)
+
+    data["report"] = {"path": "outputs/merged.docx"}
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert result["ok"], result["errors"]
+
+
+def test_delivery_mode_rejects_unpinned_sources_and_wrong_target_report(tmp_path):
+    root, manifest, _, _ = _workspace(tmp_path, pin=False)
+    unpinned = validate_report_manifest(root, manifest.relative_to(root), require_pinned_sources=True)
+    assert not unpinned["ok"]
+    assert any("version-pinned" in err for err in unpinned["errors"])
+
+    (root / "outputs" / "other.md").write_text("# Other\n", encoding="utf-8")
+    wrong_target = validate_report_manifest(
+        root, manifest.relative_to(root), expected_report_path="outputs/other.md"
+    )
+    assert not wrong_target["ok"]
+    assert any("does not match expected deliverable" in err for err in wrong_target["errors"])
+
+
+def test_registry_source_binding_and_stale_review_detection(tmp_path):
+    from wbo.ingest import ingest_source
+    from wbo.review import list_reviews
+    from wbo.validate import validate_workspace
+    from wbo.workspace import init_workspace
+
+    root = tmp_path / "workspace"
+    init_workspace(root)
+    csv_v1 = tmp_path / "spend.csv"
+    csv_v1.write_text("channel,spend\ndouyin,120\n", encoding="utf-8")
+    r1 = ingest_source(root, csv_v1)
+
+    report = root / "outputs" / "ads.md"
+    report.write_text("# 买量报告\n\n抖音消耗：120 元\n", encoding="utf-8")
+    manifest_data = {
+        "schema_version": 1,
+        "report": {"path": "outputs/ads.md"},
+        "sources": {
+            "ads": {
+                "source_id": r1["source_id"],
+                "version": r1["source_sha256"],
+            }
+        },
+        "checks": [{
+            "id": "douyin_spend",
+            "target": {"anchor": "抖音消耗："},
+            "unit": "元",
+            "inputs": {
+                "spend": {
+                    "source": "ads",
+                    "column": "spend",
+                    "filters": {"channel": "douyin"},
+                    "aggregation": "sum",
+                    "expected_rows": 1,
+                }
+            },
+            "formula": "spend",
+            "decimals": 0,
+        }],
+    }
+    manifest_path = root / "report-checks" / "ads.numeric.yaml"
+    manifest_path.write_text(yaml.safe_dump(manifest_data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+    res = validate_report_manifest(root, "report-checks/ads.numeric.yaml", require_pinned_sources=True)
+    assert res["ok"], res["errors"]
+    assert res["sources"]["ads"]["registry_source_id"] == r1["source_id"]
+    assert res["sources"]["ads"]["pinned"] is True
+    assert list_reviews(root)["summary"]["stale_report_checks"] == 0
+
+    csv_v2 = tmp_path / "spend_v2.csv"
+    csv_v2.write_text("channel,spend\ndouyin,150\n", encoding="utf-8")
+    r2 = ingest_source(root, csv_v2, version_of=r1["source_id"])
+
+    # Immutable v1 check still passes, while review & validate warn about newer v2
+    assert validate_report_manifest(root, "report-checks/ads.numeric.yaml", require_pinned_sources=True)["ok"]
+    reviews = list_reviews(root)
+    assert reviews["summary"]["stale_report_checks"] == 1
+    assert reviews["stale_report_checks"][0]["latest_version"] == r2["source_sha256"]
+    ws_val = validate_workspace(root)
+    assert ws_val["ok"], ws_val["errors"]
+    assert any("older source version" in w["message"] for w in ws_val["warnings"])
+
+
+def test_formula_long_decimal_literal_avoids_float_precision_loss(tmp_path):
+    root, manifest, _, data = _workspace(tmp_path, report_text="高精度校验值：1 元")
+    data["checks"][0]["target"]["anchor"] = "高精度校验值："
+    data["checks"][0]["unit"] = "元"
+    data["checks"][0]["decimals"] = 0
+    data["checks"][0]["formula"] = "(amount - amount + 0.100000000000000000001 - 0.1) * 1000000000000000000000"
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert result["ok"], result["errors"]
+    assert result["checks"][0]["expected_rounded"] == "1"

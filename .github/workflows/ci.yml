@@ -33,5 +33,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip wheel . --no-deps -w "$RUNNER_TEMP/wheels"
+      - run: python -m pip wheel . -w "$RUNNER_TEMP/wheels"
       - run: python scripts/verify_wheel.py "$RUNNER_TEMP/wheels"

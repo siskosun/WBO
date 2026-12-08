@@ -22,7 +22,7 @@ Use the WBO CLI; do not create a server or copy private business data into the p
 - Store reusable Skills under skills/ and ordered Workflows under workflows/.
 - Keep generated outputs under outputs/.
 
-## Updating Skills
-Run wbo skills check to identify local differences. Run wbo skills update <name> to inspect a diff. Only after reviewing and obtaining confirmation, use --apply; WBO creates a backup before replacing the local Skill.
+## Updating Skills and declarative plugins
+Run wbo skills check to identify local differences. Run wbo skills update <name> to inspect a diff. Only after reviewing and obtaining confirmation, use --apply; WBO creates a backup before replacing the local Skill. Use wbo plugin list and wbo plugin check to inspect installed declarative plugins and workspace baseline policies. Pass --include-plugins to wbo skills export when exporting active plugin Skills, and review any cross-workspace or local-edit conflict notices before takeover.
 
 Never commit credentials, personal data, employee data, raw business data, internal URLs, or restricted materials to the public WBO repository. Report actual paths and command results.
