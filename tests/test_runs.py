@@ -24,6 +24,8 @@ steps:
   - id: approve
     type: user_approval
     prompt: Approve it
+    risk_level: high
+    impact: Changes a business-critical workflow
   - id: save
     type: output
     path: outputs/result.md
@@ -50,6 +52,11 @@ def test_run_lifecycle_and_persistent_events(tmp_path,monkeypatch,capsys):
     monkeypatch.setattr(sys.stdin,"isatty",lambda:True)
     monkeypatch.setattr(builtins,"input",lambda:f"APPROVE {rid[:8]} approve")
     approve_step(workspace,rid,"approve","human")
+    import json
+    events=[json.loads(line) for line in (workspace/".wbo"/"runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    approval=next(event for event in events if event.get("event")=="approval_granted")
+    assert approval["risk_level"]=="high"
+    assert approval["impact"]=="Changes a business-critical workflow"
     assert "Type exactly" not in capsys.readouterr().out
     record_step(workspace,rid,"approve","failed")
     record_step(workspace,rid,"approve","started")
@@ -112,3 +119,11 @@ def test_run_anchor_reports_chain_tip(tmp_path):
     events=[json.loads(line) for line in (workspace/".wbo"/"runs.jsonl").read_text(encoding="utf-8").splitlines()]
     assert anchor["event_count"]==1
     assert anchor["tip_sha256"]==events[-1]["event_sha256"]
+
+
+def test_approval_risk_metadata_is_validated():
+    from wbo.workflow import validate_workflow
+    base={"id":"risk","name":"Risk","version":"1","description":"test","steps":[{"id":"approve","type":"user_approval","prompt":"Confirm","risk_level":"urgent","impact":"  "}]}
+    errors=validate_workflow(base)
+    assert any("risk_level" in error for error in errors)
+    assert any("impact" in error for error in errors)

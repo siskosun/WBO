@@ -40,6 +40,11 @@ def validate_workflow(data,workspace=None):
         if not isinstance(kind,str) or kind not in ALLOWED:errors.append(f"Step {i} unsupported type: {kind}");continue
         if "required" in step and not isinstance(step["required"],bool):errors.append(f"Step {i} required must be boolean")
         required={"skill":("name","task"),"agent_task":("instruction",),"user_approval":("prompt",),"local_script":("path",),"tool_call":("tool",),"output":("path",)}[kind]
+        if kind=="user_approval":
+            if "risk_level" in step and step["risk_level"] not in {"low","medium","high","critical"}:
+                errors.append(f"Step {i} user_approval risk_level must be low, medium, high or critical")
+            if "impact" in step and (not isinstance(step["impact"],str) or not step["impact"].strip()):
+                errors.append(f"Step {i} user_approval impact must be a non-empty string")
         for field in required:
             if not isinstance(step.get(field),str) or not step[field].strip():errors.append(f"Step {i} {kind} requires {field}")
         if kind=="skill" and isinstance(step.get("name"),str):

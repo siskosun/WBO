@@ -5,11 +5,11 @@ import re
 import sys
 
 APPROVAL_COMMANDS = (
-    re.compile(r"\\bwbo\\s+run\\s+approve\\b", re.IGNORECASE),
-    re.compile(r"\\bwbo\\s+review\\s+resolve\\b", re.IGNORECASE),
+    re.compile(r"\bwbo\s+run\s+approve\b", re.IGNORECASE),
+    re.compile(r"\bwbo\s+review\s+resolve\b", re.IGNORECASE),
 )
 PYTHON_BYPASS = re.compile(
-    r"\\b(?:python|python3|py)(?:\\.exe)?\\b[^\\r\\n]*?\\s-c\\s+[^\\r\\n]*\\b(?:from\\s+wbo\\.(?:runs|review)|import\\s+wbo\\.(?:runs|review))\\b",
+    r"\b(?:python|python3|py)(?:\.exe)?\b[^\r\n]*?\s-c\s+[^\r\n]*\b(?:from\s+wbo\.(?:runs|review)|import\s+wbo\.(?:runs|review))\b",
     re.IGNORECASE,
 )
 
@@ -30,7 +30,7 @@ def _paths(tool_input):
     return values
 
 def _protected_path(value):
-    parts = [part.casefold() for part in value.replace("\\\\", "/").split("/") if part not in ("", ".")]
+    parts = [part.casefold() for part in value.replace("\\", "/").split("/") if part not in ("", ".")]
     for index, part in enumerate(parts):
         pair = tuple(parts[index:index + 2])
         if pair in ((".wbo", "runs.jsonl"), ("manifests", "source-registry.json")):
