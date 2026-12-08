@@ -49,7 +49,15 @@ def list_reviews(workspace):
             if data.get("type")=="source-summary":summaries.add((source["source_id"],version))
             latest=source["latest_version"]
             if version==latest:continue
-            event={"note":relative,"source_id":source["source_id"],"referenced_version":version,"latest_version":latest}
+            affected_claims=[]
+            claims=data.get('claims',[])
+            if isinstance(claims,list):
+                for claim in claims:
+                    if not isinstance(claim,dict):continue
+                    evidence=claim.get('evidence',[])
+                    if isinstance(evidence,list) and any(isinstance(item,dict) and item.get('source_id')==source['source_id'] and item.get('version')==version for item in evidence):
+                        affected_claims.append({'id':claim.get('id'),'statement':claim.get('statement')})
+            event={"note":relative,"source_id":source["source_id"],"referenced_version":version,"latest_version":latest,"affected_claims":affected_claims}
             reviews=data.get("source_reviews",[])
             if not isinstance(reviews,list):reviews=[]
             acknowledged=any(isinstance(r,dict) and r.get("source_id")==source["source_id"] and r.get("from_version")==version and r.get("reviewed_against")==latest and r.get("disposition")=="historical" and r.get("note_body_sha256")==_body_hash(body) for r in reviews)

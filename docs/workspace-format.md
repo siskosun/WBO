@@ -33,3 +33,21 @@ WBO validates workflow definitions and records hash-chained execution events. In
 ## Obsidian reading
 
 Use `wbo init <workspace> --obsidian` to add an Obsidian reading preset. The preset enables standard relative Markdown links and hides WBO operational/source folders from the file explorer. Existing app settings and ignore filters are preserved; this option does not rewrite knowledge frontmatter. `wbo validate` warns about `[[wikilinks]]` outside fenced code blocks because those links are not checked by WBO's Markdown link validator. The preset is opt-in and does not affect ordinary workspaces.
+
+Example claim frontmatter (replace the example source identifiers with references already present in `sources`):
+
+```yaml
+claims:
+  - id: claim-pricing-2026q2
+    statement: "Standard plan price is 120 dollars"
+    status: current
+    valid_from: "2026-06-01"
+    valid_to: null
+    recorded_at: "2026-06-03"
+    evidence:
+      - source_id: "src-0123456789abcdef0123456789abcdef"
+        version: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        locator:
+          raw_heading: "## Pricing"
+          quote: "Standard plan price is 120 dollars"
+```

@@ -1,12 +1,13 @@
 import re
+from datetime import date
 from urllib.parse import unquote
 from .workflow import list_workflows
-from .source_registry import load_registry,verify_registry,verify_reference
+from .source_registry import load_registry,verify_registry,verify_reference,find_source,find_version
 from .review import list_reviews
 import yaml
 from . import __version__
 from .workspace import builtin_skills
-from .util import sha256_file
+from .util import sha256_file,safe_path
 WIKILINK=re.compile(r"\[\[[^\]]+\]\]")
 FENCED_BACKTICKS=re.compile(r"(?ms)^\x60{3,}.*?^\x60{3,}[ \t]*$")
 FENCED_TILDES=re.compile(r"(?ms)^~~~.*?^~~~[ \t]*$")
@@ -37,8 +38,83 @@ def _skill_drift(workspace):
         if hashes(source)!=hashes(target):
             warnings.append({'path':f'skills/{source.name}','message':'Built-in Skill differs from the installed package; run wbo skills check/update and wbo skills export --sync'})
     return warnings
+def _normalized_locator(value):
+    return re.sub(r'\s+',' ',value).strip()
+
+def _validate_claims(workspace,path,data,registry,claims_by_id,supersedes,errors):
+    claims=data.get('claims')
+    if claims is None:return
+    relative=path.relative_to(workspace).as_posix()
+    if not isinstance(claims,list):
+        errors.append({'path':relative,'message':'claims must be a list'});return
+    refs=data.get('sources',[]);refs=refs if isinstance(refs,list) else []
+    normalized_refs={(r.get('id'),r.get('version')) for r in refs if isinstance(r,dict) and isinstance(r.get('id'),str) and isinstance(r.get('version'),str)}
+    for index,claim in enumerate(claims,1):
+        label='claim {}'.format(index)
+        if not isinstance(claim,dict):errors.append({'path':relative,'message':label+' must be a mapping'});continue
+        ident=claim.get('id');statement=claim.get('statement');status=claim.get('status')
+        if not isinstance(ident,str) or not ident.strip():errors.append({'path':relative,'message':label+' requires a non-empty id'})
+        elif ident in claims_by_id:errors.append({'path':relative,'message':'duplicate claim id: '+ident})
+        else:claims_by_id[ident]=relative
+        if not isinstance(statement,str) or not statement.strip():errors.append({'path':relative,'message':label+' requires a non-empty statement'})
+        if not isinstance(status,str) or status not in {'current','historical','superseded','disputed'}:errors.append({'path':relative,'message':label+' has invalid status'})
+        if not claim.get('recorded_at'):
+            errors.append({'path':relative,'message':label+' requires recorded_at'})
+        dates={}
+        for field in ('valid_from','valid_to','recorded_at'):
+            value=claim.get(field)
+            if value is None:continue
+            try:
+                if not isinstance(value,str) or date.fromisoformat(value).isoformat()!=value:raise ValueError()
+                dates[field]=date.fromisoformat(value)
+            except ValueError:errors.append({'path':relative,'message':label+' '+field+' must be an ISO YYYY-MM-DD date'})
+        if dates.get('valid_from') and dates.get('valid_to') and dates['valid_to']<dates['valid_from']:
+            errors.append({'path':relative,'message':label+' valid_to must not precede valid_from'})
+        if status=='superseded' and not claim.get('valid_to'):errors.append({'path':relative,'message':label+' with superseded status requires valid_to'})
+        if claim.get('supersedes')==ident:errors.append({'path':relative,'message':label+' cannot supersede itself'})
+        target=claim.get('supersedes')
+        if target is not None:
+            if not isinstance(target,str) or not target.strip():errors.append({'path':relative,'message':label+' supersedes must be a claim ID'})
+            else:supersedes.append((relative,ident,target))
+        evidence=claim.get('evidence')
+        if not isinstance(evidence,list) or not evidence:
+            errors.append({'path':relative,'message':label+' requires a non-empty evidence list'});continue
+        for ei,item in enumerate(evidence,1):
+            elabel='{} evidence {}'.format(label,ei)
+            if not isinstance(item,dict):errors.append({'path':relative,'message':elabel+' must be a mapping'});continue
+            source_id=item.get('source_id');version_id=item.get('version')
+            if not isinstance(source_id,str) or not isinstance(version_id,str):
+                errors.append({'path':relative,'message':elabel+' requires string source_id and version'});continue
+            if (source_id,version_id) not in normalized_refs:
+                errors.append({'path':relative,'message':elabel+' must match a source_id/version in this note sources list'})
+            source=find_source(registry,source_id);version=find_version(source,version_id) if source else None
+            if not source or not version:
+                errors.append({'path':relative,'message':elabel+' references an unregistered source version'});continue
+            locator=item.get('locator')
+            if not isinstance(locator,dict):errors.append({'path':relative,'message':elabel+' requires locator.raw_heading or locator.quote'});continue
+            anchors=[]
+            for field in ('raw_heading','quote'):
+                value=locator.get(field)
+                if value is None:continue
+                if not isinstance(value,str) or not value.strip():errors.append({'path':relative,'message':elabel+' locator.'+field+' must be non-empty text'})
+                else:anchors.append((field,_normalized_locator(value)))
+            if not anchors:errors.append({'path':relative,'message':elabel+' requires locator.raw_heading or locator.quote'});continue
+            raw_path=version.get('raw_path')
+            raw_hashes=version.get('raw_sha256',{})
+            if not isinstance(raw_path,str) or not isinstance(raw_hashes,dict) or raw_path not in raw_hashes:
+                errors.append({'path':relative,'message':elabel+' source version has no registered primary extraction snapshot'});continue
+            try:
+                snapshot=safe_path(workspace,raw_path)
+                if not snapshot.is_file():raise ValueError('snapshot file is missing')
+                snapshot_text=_normalized_locator(snapshot.read_text(encoding='utf-8',errors='replace'))
+            except (OSError,ValueError) as exc:
+                errors.append({'path':relative,'message':elabel+' cannot read extraction snapshot: '+str(exc)});continue
+            for field,anchor in anchors:
+                if anchor not in snapshot_text:
+                    errors.append({'path':relative,'message':elabel+' locator.'+field+' does not match the registered extraction snapshot'})
+
 def validate_workspace(workspace,check_secrets=False,deep=False):
-    errors=[];warnings=[];skills=workspace/"skills"
+    errors=[];warnings=[];skills=workspace/"skills";claims_by_id={};supersedes=[]
     if skills.exists():
         for folder in sorted(skills.iterdir()):
             if not folder.is_dir() or folder.is_symlink():continue
@@ -91,6 +167,7 @@ def validate_workspace(workspace,check_secrets=False,deep=False):
                             source,messages=verify_reference(registry,ref)
                             for message in messages:
                                 (errors if ref.get("version") else warnings).append({"path":relative,"message":message})
+                    _validate_claims(workspace,path,data,registry,claims_by_id,supersedes,errors)
             for target in LINK.findall(text):
                 target=target.strip().strip("<>")
                 if not target or target.startswith(("#","http://","https://","mailto:","data:")):continue
@@ -109,5 +186,14 @@ def validate_workspace(workspace,check_secrets=False,deep=False):
                 except UnicodeDecodeError:continue
                 for pattern,label in SECRET:
                     if pattern.search(text):errors.append({"path":str(path.relative_to(workspace)),"message":f"possible {label}; review manually"})
+    for relative,ident,target in supersedes:
+        if target not in claims_by_id:errors.append({'path':relative,'message':'claim {} supersedes unknown claim ID: {}'.format(ident,target)})
+        else:
+            chain={claim_id:parent for _,claim_id,parent in supersedes}
+            seen={ident};current=target
+            while current in chain:
+                if current in seen:
+                    errors.append({'path':relative,'message':'claim {} creates a supersedes cycle'.format(ident)});break
+                seen.add(current);current=chain[current]
     warnings.extend(_skill_drift(workspace))
     return {"ok":not errors,"errors":errors,"warnings":warnings,"error_count":len(errors),"warning_count":len(warnings)}
