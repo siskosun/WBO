@@ -86,6 +86,7 @@ def main(wheel_directory):
         assert "campaign-planning-workflow.yaml" in guide
         assert "templates/report-numeric-check.yaml" in guide
         assert "AGENTS.md" in guide
+        subprocess.run([sys.executable, "-m", "wbo", "query", "workspace", "-w", str(workspace)], cwd=root, env=env, check=True)
 
         # Verify zero-edit wbo plugin init scaffolding -> install -> workflow/metric validation
         scaffolded = root / "lucky-plugin"

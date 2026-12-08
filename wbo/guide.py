@@ -4,6 +4,7 @@ import re
 
 import yaml
 
+from .filesystem import is_platform_metadata
 from .metrics import load_metrics_catalog
 from .plugins import (
     load_workspace_policy,
@@ -44,6 +45,7 @@ def _template_paths(workspace, directory):
         (
             path.relative_to(workspace).as_posix()
             for path in sorted(root.rglob("*"))
+            if not is_platform_metadata(path)
         ),
     ))
 

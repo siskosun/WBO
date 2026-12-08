@@ -13,7 +13,8 @@ from pathlib import Path
 
 import yaml
 
-from .util import sha256_file
+from .filesystem import ignore_platform_metadata, is_platform_metadata
+from .util import safe_path, sha256_file
 
 EXPORT_META_FILE = ".wbo-export.json"
 FM_RE = re.compile(r"\A---\s*\n(.*?)\n---([ \t]*(?:\n|$))", re.S)
@@ -24,8 +25,26 @@ def _tree_hashes(root, *, ignore_names=()):
     return {
         path.relative_to(root).as_posix(): sha256_file(path)
         for path in root.rglob("*")
-        if path.is_file() and not path.is_symlink() and path.name not in ignored
+        if path.is_file() and not path.is_symlink() and path.name not in ignored and not is_platform_metadata(path)
     }
+
+
+def _modified_export_files(target, current, meta):
+    recorded = meta.get("exported_hashes")
+    if not isinstance(recorded, dict):
+        recorded = {}
+    modified = {key for key in current.keys() | recorded.keys() if current.get(key) != recorded.get(key)}
+    for relative in sorted(modified):
+        # Only inspect paths already found inside the export directory.
+        # Honor genuine assets recorded by earlier versions, even at a sidecar-like name.
+        if Path(relative).name.casefold() == ".ds_store":
+            modified.discard(relative)
+    if modified:
+        for path in target.rglob("._*"):
+            relative = path.relative_to(target).as_posix()
+            if relative in modified and is_platform_metadata(path) and sha256_file(path) == recorded.get(relative):
+                modified.discard(relative)
+    return sorted(modified)
 
 
 def _contains_symlink(root):
@@ -93,7 +112,7 @@ def skill_update(workspace, builtin_root, name, apply=False):
     target_root.mkdir(parents=True, exist_ok=True)
     temp = target_root / f".{name}.wbo-update-{uuid.uuid4().hex}"
     try:
-        shutil.copytree(source, temp)
+        shutil.copytree(source, temp, ignore=ignore_platform_metadata)
     except Exception:
         if temp.exists():
             shutil.rmtree(temp)
@@ -174,7 +193,7 @@ def _export_plugin_skill(
 
     with tempfile.TemporaryDirectory(prefix="wbo-pstage-") as tmp:
         prepared = Path(tmp) / exported_name
-        shutil.copytree(source_dir, prepared)
+        shutil.copytree(source_dir, prepared, ignore=ignore_platform_metadata)
         skill_md = prepared / "SKILL.md"
         skill_md.write_text(
             _rewrite_skill_name(skill_md.read_text(encoding="utf-8"), exported_name),
@@ -195,10 +214,7 @@ def _export_plugin_skill(
                     "reason": "Target directory exists without WBO plugin export metadata; refusing to overwrite.",
                 }
             current_hashes = _tree_hashes(target, ignore_names=(EXPORT_META_FILE,))
-            recorded_hashes = meta.get("exported_hashes") if isinstance(meta.get("exported_hashes"), dict) else {}
-            user_modified = sorted(
-                k for k in (set(current_hashes) | set(recorded_hashes)) if current_hashes.get(k) != recorded_hashes.get(k)
-            )
+            user_modified = _modified_export_files(target, current_hashes, meta)
             other_owner = meta.get("workspace_key") != ws_key
             changed = sorted(
                 k for k in (set(proposed_hashes) | set(current_hashes)) if proposed_hashes.get(k) != current_hashes.get(k)
@@ -354,10 +370,7 @@ def _prune_disabled_plugin_exports(
             )
             continue
         current_hashes = _tree_hashes(entry, ignore_names=(EXPORT_META_FILE,))
-        recorded_hashes = meta.get("exported_hashes") if isinstance(meta.get("exported_hashes"), dict) else {}
-        user_modified = sorted(
-            k for k in (set(current_hashes) | set(recorded_hashes)) if current_hashes.get(k) != recorded_hashes.get(k)
-        )
+        user_modified = _modified_export_files(entry, current_hashes, meta)
         if user_modified and not force_takeover:
             pruned.append(
                 {
@@ -415,7 +428,7 @@ def export_skills(
         matched = False
         for active_id, aver, snap, manifest, _ in iter_active_plugins(workspace):
             if active_id == pid:
-                sdir = snap / manifest["exports"]["skills_dir"] / sname
+                sdir = safe_path(snap, Path(manifest["exports"]["skills_dir"]) / sname)
                 if (sdir / "SKILL.md").is_file():
                     results.append(
                         _export_plugin_skill(
@@ -477,12 +490,12 @@ def export_skills(
                     if not target.is_dir():
                         raise ValueError("Skill target is not a directory")
                     shutil.copytree(target, stage)
-                    shutil.copytree(source, stage, dirs_exist_ok=True)
+                    shutil.copytree(source, stage, dirs_exist_ok=True, ignore=ignore_platform_metadata)
                     backup = destination / ".wbo-backups" / source.name / uuid.uuid4().hex
                     backup.parent.mkdir(parents=True, exist_ok=True)
                     target.rename(backup)
                 else:
-                    shutil.copytree(source, stage)
+                    shutil.copytree(source, stage, ignore=ignore_platform_metadata)
                 stage.rename(target)
                 item["status"] = "synced" if backup else "exported"
                 if backup:
@@ -501,7 +514,7 @@ def export_skills(
 
         active_export_names = set()
         for pid, aver, snap, manifest, _ in iter_active_plugins(workspace):
-            sroot = snap / manifest["exports"]["skills_dir"]
+            sroot = safe_path(snap, manifest["exports"]["skills_dir"])
             if not sroot.exists():
                 continue
             for sdir in sorted(sroot.iterdir()):

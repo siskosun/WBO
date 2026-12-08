@@ -6,6 +6,8 @@ from pathlib import Path
 
 import yaml
 
+from .filesystem import is_platform_metadata
+
 from .util import safe_path
 
 METRIC_ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}\.[a-z][a-z0-9_.-]{0,79}$")
@@ -170,6 +172,8 @@ def _load_metrics_from_dir(directory: Path, origin_prefix: str, allowed_prefixes
         return metrics, [f"{origin_prefix}: symbolic-link metrics directory is not allowed"]
     files = sorted(list(directory.rglob("*.yaml")) + list(directory.rglob("*.yml")))
     for path in files:
+        if is_platform_metadata(path):
+            continue
         rel = f"{origin_prefix}/{path.relative_to(directory).as_posix()}"
         if path.is_symlink():
             errors.append(f"{rel}: symbolic-link metric file is not allowed")

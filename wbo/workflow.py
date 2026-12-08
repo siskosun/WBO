@@ -2,6 +2,8 @@ from pathlib import Path
 import json
 import re
 import yaml
+
+from .filesystem import is_platform_metadata
 from .metrics import METRIC_ID_RE
 from .step_artifacts import artifact_spec_errors
 from .util import safe_path
@@ -234,6 +236,7 @@ def list_workflows(workspace):
     if root.is_symlink():return [{"id":"INVALID","name":"Unsafe workflow directory","path":"workflows","ok":False,"errors":["Workflow directory must not be a symbolic link"]}]
     if root.exists():
         for path in sorted(list(root.rglob("*.yaml"))+list(root.rglob("*.yml"))):
+            if is_platform_metadata(path):continue
             try:
                 safe_path(workspace,path)
                 data=load_workflow(path);errors=validate_workflow(data,workspace)
@@ -245,6 +248,7 @@ def list_workflows(workspace):
             wf_dir=safe_path(snap,manifest["exports"]["workflows_dir"])
             if not wf_dir.exists():continue
             for path in sorted(list(wf_dir.rglob("*.yaml"))+list(wf_dir.rglob("*.yml"))):
+                if is_platform_metadata(path):continue
                 rel=f"{pid}:{path.relative_to(wf_dir).as_posix()}"
                 try:
                     safe_path(snap,path)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 import json,os,shutil
 from pathlib import Path
+from .filesystem import is_platform_metadata
 from .util import write_json,safe_path
 from .resources import resource_path
 
@@ -51,7 +52,7 @@ def _copy_tree_additive(source,target):
     if target.is_symlink():raise ValueError(f"Symbolic link is not allowed: {target}")
     target.mkdir(parents=True,exist_ok=True)
     for item in source.rglob("*"):
-        if not item.is_file() or item.is_symlink():continue
+        if not item.is_file() or item.is_symlink() or is_platform_metadata(item):continue
         if "__pycache__" in item.parts or item.suffix.lower() in {".pyc",".pyo"}:continue
         dest=safe_path(target,item.relative_to(source))
         if not dest.exists():

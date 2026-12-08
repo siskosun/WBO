@@ -3,10 +3,12 @@ from __future__ import annotations
 import hashlib,json,math,os,re,shutil,sys,uuid
 from datetime import datetime,timezone
 from functools import wraps
+from unicodedata import normalize
 import yaml
 from .util import atomic_write_text,file_lock,safe_path,sha256_file,write_json
 from .metrics import load_metrics_catalog
 from .plugins import disabled_plugin_ids, load_workspace_policy, lock_path, resolve_skill_dir, resolve_workflow_file, validate_active_plugin_set
+from .filesystem import ignore_platform_metadata
 from .report_numeric import validate_report_manifest
 from .step_artifacts import action_input_names, artifact_issue, issue, publish_artifacts, stage_descriptors
 from .workflow import declared_numeric_manifest, is_action_json_value, is_report_output, load_workflow, validate_workflow
@@ -111,6 +113,18 @@ def _numeric_manifest_path(workspace,declared,run_id):
     if not requested.name.endswith((".numeric.yaml",".numeric.yml")):
         raise ValueError("Numeric manifest must end with .numeric.yaml or .numeric.yml")
     return safe_path(workspace,requested)
+def _claim_run_path(claimed, path, kind):
+    # Reject filenames that alias on case-insensitive or normalization-insensitive volumes.
+    if ":" in path:
+        raise ValueError(f"Resolved {kind} path contains a colon: {path!r}")
+    if any(part.endswith((".", " ")) for part in path.split("/")):
+        raise ValueError(f"Resolved {kind} path contains a component ending in a dot or space: {path!r}")
+    key = normalize("NFC", normalize("NFC", path).casefold())
+    if key in claimed:
+        raise ValueError(f"Duplicate resolved {kind} path: {path!r} conflicts with {claimed[key]!r}")
+    claimed[key] = path
+
+
 def _typed_value(value,kind):
     if kind=="text":return str(value)
     if kind=="number":
@@ -143,6 +157,7 @@ def start_run(workspace,workflow_ref,inputs=None):
     run_dir.mkdir(parents=True,exist_ok=False)
     resolved={};hashes={};snapshots={};source_paths={};scripts={};outputs={};numeric_manifests={};plugin_assets={}
     numeric_requirements = {}
+    claimed_paths = {}
     try:
         for name,item in definitions.items():
             if name not in supplied and "default" not in item:
@@ -173,12 +188,12 @@ def start_run(workspace,workflow_ref,inputs=None):
                         raise ValueError(f"Action input {name!r} must be JSON with string object keys.")
             if step["type"]=="output":
                 path=_output_path(workspace,step["path"],rid).relative_to(workspace).as_posix()
-                if path in outputs.values():raise ValueError("Duplicate resolved output path")
+                _claim_run_path(claimed_paths, path, "output")
                 outputs[step["id"]]=path
                 declared_manifest=declared_numeric_manifest(step)
                 if declared_manifest is not None:
                     mpath=_numeric_manifest_path(workspace,declared_manifest,rid).relative_to(workspace).as_posix()
-                    if mpath in numeric_manifests.values():raise ValueError("Duplicate resolved numeric manifest path")
+                    _claim_run_path(claimed_paths, mpath, "numeric manifest")
                     numeric_manifests[step["id"]]=mpath
                     required_ids = step.get("required_metric_ids", [])
                     if required_ids or (workspace_policy["require_authoritative_metrics_for_outputs"] and is_report_output(step)):
@@ -191,7 +206,7 @@ def start_run(workspace,workflow_ref,inputs=None):
                     archived_skill=run_dir/"plugin-assets"/spid/"skills"/sdir.name
                     if not archived_skill.exists():
                         archived_skill.parent.mkdir(parents=True,exist_ok=True)
-                        shutil.copytree(sdir,archived_skill)
+                        shutil.copytree(sdir,archived_skill,ignore=ignore_platform_metadata)
                     for item_file in sorted(archived_skill.rglob("*")):
                         if item_file.is_file():
                             plugin_assets[item_file.relative_to(workspace).as_posix()]=sha256_file(item_file)

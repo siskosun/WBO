@@ -2,7 +2,8 @@ from __future__ import annotations
 import argparse,json,sys
 from pathlib import Path
 from . import __version__
-from .assets import skill_update,detect_skill_targets,export_skills
+from .assets import _tree_hashes,skill_update,detect_skill_targets,export_skills
+from .filesystem import is_platform_metadata
 from .guide import render_guide
 from .ingest import ingest_source,ingest_pending
 from .source_registry import load_registry
@@ -29,7 +30,6 @@ from .search import search_workspace
 from .validate import validate_workspace
 from .report_numeric import validate_report_manifest
 from .workflow import list_workflows,load_workflow
-from .util import sha256_file
 from .workspace import builtin_skills,init_workspace,resolve_workspace
 
 def _parser():
@@ -125,9 +125,7 @@ def _compare_skills(builtin,installed):
             result.append({"name":name,"status":"local_only"});continue
         if not target.exists():
             result.append({"name":name,"status":"missing"});continue
-        def hashes(root):
-            return {p.relative_to(root).as_posix():sha256_file(p) for p in root.rglob("*") if p.is_file() and not p.is_symlink()}
-        a=hashes(source);b=hashes(target);changed=sorted(path for path in set(a)|set(b) if a.get(path)!=b.get(path))
+        a=_tree_hashes(source);b=_tree_hashes(target);changed=sorted(path for path in set(a)|set(b) if a.get(path)!=b.get(path))
         result.append({"name":name,"status":"current" if not changed else "modified","changed_files":changed})
     return {"skills":result,"summary":{"current":sum(x["status"]=="current" for x in result),"modified":sum(x["status"]=="modified" for x in result),"missing":sum(x["status"]=="missing" for x in result),"local_only":sum(x["status"]=="local_only" for x in result)}}
 
@@ -148,7 +146,7 @@ def main(argv=None):
             summary=json.loads(manifest.read_text(encoding="utf-8")).get("summary") if manifest.exists() else None
             skill_state=_compare_skills(builtin_skills(),workspace/"skills")
             drift_warnings=[{"path":"skills/"+x["name"],"message":"Built-in Skill differs from this package; run wbo skills check/update and wbo skills export --sync"} for x in skill_state["skills"] if x["status"] in {"modified","missing"}]
-            _emit({"warnings":drift_warnings,"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file()),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file()),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":len(list((workspace/"workflows").glob("*.yaml")))+len(list((workspace/"workflows").glob("*.yml"))),"plugins":list_plugins(workspace),"source_manifest":summary,"source_registry":{"sources":len(load_registry(workspace)["sources"]),"versions":sum(len(s["versions"]) for s in load_registry(workspace)["sources"])},"source_reviews":list_reviews(workspace)["summary"]});return 0
+            _emit({"warnings":drift_warnings,"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file() and not is_platform_metadata(p)),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file() and not is_platform_metadata(p)),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":sum(1 for pattern in ("*.yaml","*.yml") for p in (workspace/"workflows").glob(pattern) if not is_platform_metadata(p)),"plugins":list_plugins(workspace),"source_manifest":summary,"source_registry":{"sources":len(load_registry(workspace)["sources"]),"versions":sum(len(s["versions"]) for s in load_registry(workspace)["sources"])},"source_reviews":list_reviews(workspace)["summary"]});return 0
         if args.command=="scan":
             if args.max_file_mb<1:raise ValueError("--max-file-mb must be positive")
             _emit(scan_sources(workspace,args.max_file_mb,args.deep));return 0
