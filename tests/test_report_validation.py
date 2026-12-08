@@ -64,7 +64,11 @@ def test_report_number_check_rejects_stale_source_hash(tmp_path):
 
 def test_report_number_check_requires_exact_numeric_token(tmp_path):
     workspace,_,report,spec=_setup(tmp_path)
-    report.write_text("# Acquisition\n\n注册单价：112.35元/注册\n",encoding="utf-8")
+    anchor="注册单价：112.35元/注册"
+    report.write_text("# Acquisition\n\n"+anchor+"\n",encoding="utf-8")
+    content=yaml.safe_load(spec.read_text(encoding="utf-8"))
+    content["checks"][0]["report_anchor"]=anchor
+    spec.write_text(yaml.safe_dump(content,allow_unicode=True,sort_keys=False),encoding="utf-8")
     result=validate_report_numbers(workspace,"outputs/report-check.yaml")
     assert not result["ok"]
     assert any("must contain expected_display exactly once as a numeric token" in error for error in result["checks"][0]["errors"])
