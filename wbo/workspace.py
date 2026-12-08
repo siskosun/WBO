@@ -34,7 +34,6 @@ description: Entry point for this local knowledge workspace.
 - [Agent instructions](AGENTS.md)
 - [Purpose](purpose.md)
 - [Knowledge Wiki](wiki/index.md)
-- [Report Checks](report-checks/README.md)
 - [Audit Log](log.md)
 """,
 "log.md":"# Audit Log\n\nAppend dated entries. Preserve historical entries.\n",
