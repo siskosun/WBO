@@ -4,7 +4,7 @@ from pathlib import Path
 from .util import write_json,safe_path
 from .resources import resource_path
 
-DIRS=("inbox","materials","raw","wiki/sources","wiki/entities","wiki/concepts","wiki/patterns","wiki/methods","wiki/decisions","wiki/synthesis","skills","workflows","templates","outputs","manifests","logs")
+DIRS=("inbox","materials","raw","wiki/sources","wiki/entities","wiki/concepts","wiki/patterns","wiki/methods","wiki/decisions","wiki/synthesis","skills","workflows","templates","outputs","report-checks","manifests","logs")
 REQUIRED_IGNORES=("inbox/","materials/","raw/","outputs/","manifests/","logs/",".wbo/")
 DEFAULTS={
 "purpose.md":"""---
