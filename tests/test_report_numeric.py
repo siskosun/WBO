@@ -1,0 +1,196 @@
+import hashlib
+
+import pytest
+import yaml
+
+from wbo.report_numeric import validate_report_manifest
+
+
+def _workspace(tmp_path, report_text="8月钓钓乐净收入：30.3 万元", expected_rows=2, pin=True):
+    root = tmp_path / "workspace"
+    (root / "materials").mkdir(parents=True)
+    (root / "outputs").mkdir()
+    source = root / "materials" / "revenue.csv"
+    source.write_text(
+        "game,month,currency,amount\n"
+        "钓钓乐,2026-08,钻石,10.2\n"
+        "钓钓乐,2026-08,钻石,20.1\n"
+        "钓钓乐,2026-08,金币,999\n"
+        "其他游戏,2026-08,钻石,888\n",
+        encoding="utf-8",
+    )
+    report = root / "outputs" / "report.md"
+    report.write_text("# 收入报告\n\n" + report_text + "\n", encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    manifest = {
+        "schema_version": 1,
+        "report": {"path": "outputs/report.md"},
+        "sources": {"revenue": {"path": "materials/revenue.csv"}},
+        "checks": [{
+            "id": "august_dia_revenue",
+            "target": {"anchor": "8月钓钓乐净收入："},
+            "unit": "万元",
+            "inputs": {"amount": {
+                "source": "revenue", "column": "amount",
+                "filters": {"game": "钓钓乐", "month": "2026-08", "currency": "钻石"},
+                "aggregation": "sum", "expected_rows": expected_rows,
+            }},
+            "formula": "amount",
+            "decimals": 1,
+        }],
+    }
+    if pin:
+        manifest["sources"]["revenue"]["sha256"] = digest
+    manifest_path = root / "outputs" / "report.numeric.yaml"
+    manifest_path.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return root, manifest_path, source, manifest
+
+
+def test_numeric_report_check_passes_and_records_lineage(tmp_path):
+    root, manifest, _, _ = _workspace(tmp_path)
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert result["ok"], result["errors"]
+    assert result["summary"] == {"total": 1, "passed": 1, "failed": 0, "errors": 0}
+    check = result["checks"][0]
+    assert check["actual"] == "30.3"
+    assert check["expected_rounded"] == "30.3"
+    assert check["inputs"]["amount"]["matched_rows"] == 2
+    assert check["inputs"]["amount"]["sha256"]
+    assert result["report"]["sha256"]
+
+
+def test_numeric_report_check_detects_manual_transcription_error(tmp_path):
+    root, manifest, _, _ = _workspace(tmp_path, report_text="8月钓钓乐净收入：33.0 万元")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert result["checks"][0]["status"] == "failed"
+    assert "Value mismatch" in result["errors"][0]
+
+
+def test_numeric_report_check_detects_missing_rows_and_wrong_dimensions(tmp_path):
+    root, manifest, _, data = _workspace(tmp_path)
+    data["checks"][0]["inputs"]["amount"]["filters"]["currency"] = "不存在的币种"
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert "matched no rows" in result["errors"][0]
+
+
+def test_numeric_report_check_detects_unexpected_row_count(tmp_path):
+    root, manifest, _, _ = _workspace(tmp_path, expected_rows=3)
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert "matched 2 rows; expected_rows=3" in result["errors"][0]
+
+
+def test_numeric_report_check_detects_changed_pinned_source(tmp_path):
+    root, manifest, source, _ = _workspace(tmp_path)
+    source.write_text(source.read_text(encoding="utf-8") + "钓钓乐,2026-08,钻石,1\n", encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert any("Source hash mismatch" in error for error in result["errors"])
+
+
+def test_numeric_report_check_rejects_ambiguous_anchor(tmp_path):
+    root, manifest, _, _ = _workspace(
+        tmp_path,
+        report_text="8月钓钓乐净收入：30.3 万元\n8月钓钓乐净收入：30.3 万元",
+    )
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert any("matched 2 times" in error for error in result["errors"])
+
+
+def test_numeric_report_check_requires_number_index_when_anchor_has_multiple_numbers(tmp_path):
+    root, manifest, _, data = _workspace(tmp_path, report_text="8月钓钓乐净收入：30.3 万元，同比 5%")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert any("set number_index explicitly" in error for error in result["errors"])
+    data["checks"][0]["target"]["number_index"] = 0
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert result["ok"], result["errors"]
+
+
+def test_numeric_report_check_rejects_unit_mismatch(tmp_path):
+    root, manifest, _, data = _workspace(tmp_path, report_text="8月钓钓乐净收入：30.3 金币")
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert any("Report unit mismatch" in error for error in result["errors"])
+
+
+def test_numeric_report_check_rejects_unsafe_formula(tmp_path):
+    root, manifest, _, data = _workspace(tmp_path)
+    data["checks"][0]["formula"] = "__import__('os').system('echo unsafe')"
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert any("Formula references undefined inputs" in error or "Formula supports only" in error for error in result["errors"])
+
+
+def test_unpinned_source_is_warned_but_still_checked(tmp_path):
+    root, manifest, _, _ = _workspace(tmp_path, pin=False)
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert result["ok"], result["errors"]
+    assert any("not SHA-256 pinned" in warning for warning in result["warnings"])
+
+
+def test_report_path_cannot_escape_workspace(tmp_path):
+    root, manifest, _, data = _workspace(tmp_path)
+    data["report"]["path"] = "../outside.md"
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert any("escapes allowed directory" in error for error in result["errors"])
+
+
+def test_excel_source_and_docx_report_are_supported(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    docx = pytest.importorskip("docx")
+
+    root = tmp_path / "workspace"
+    (root / "materials").mkdir(parents=True)
+    (root / "outputs").mkdir()
+    source = root / "materials" / "metrics.xlsx"
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Metrics"
+    sheet.append(["metric", "period", "value"])
+    sheet.append(["spend", "2026-08", 200])
+    sheet.append(["retained", "2026-08", 10])
+    workbook.save(source)
+
+    report = root / "outputs" / "report.docx"
+    document = docx.Document()
+    document.add_paragraph("2026年8月 D30 留存成本：20.00 元/人")
+    document.save(report)
+
+    manifest = {
+        "schema_version": 1,
+        "report": {"path": "outputs/report.docx"},
+        "sources": {"metrics": {"path": "materials/metrics.xlsx", "sheet": "Metrics"}},
+        "checks": [{
+            "id": "d30_cost",
+            "target": {"anchor": "D30 留存成本："},
+            "unit": "元/人",
+            "inputs": {
+                "spend": {
+                    "source": "metrics", "column": "value",
+                    "filters": {"metric": "spend", "period": "2026-08"}, "aggregation": "sum",
+                },
+                "retained": {
+                    "source": "metrics", "column": "value",
+                    "filters": {"metric": "retained", "period": "2026-08"}, "aggregation": "sum",
+                },
+            },
+            "formula": "spend / retained",
+            "decimals": 2,
+        }],
+    }
+    manifest_path = root / "outputs" / "report.numeric.yaml"
+    manifest_path.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest_path.relative_to(root))
+    assert result["ok"], result["errors"]
+    assert result["checks"][0]["expected_rounded"] == "20.00"
+    assert result["checks"][0]["inputs"]["spend"]["matched_rows"] == 1

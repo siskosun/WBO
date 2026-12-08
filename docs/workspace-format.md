@@ -51,3 +51,12 @@ claims:
           raw_heading: "## Pricing"
           quote: "Standard plan price is 120 dollars"
 ```
+
+
+## Report numeric checks
+
+Store manifests in `report-checks/` and use `templates/report-numeric-check.yaml`. A manifest declares the report, source tables and individual checks. Sources must be workspace-relative CSV, TSV or XLSX files. Pin source SHA-256 values to prevent unnoticed data changes. Each input defines a column, exact equality filters, an aggregation and optionally an expected row count. Formulas use Decimal arithmetic and support only numeric literals, input names, parentheses and +, -, * and /.
+
+A check uses a literal report anchor. If more than one number follows it, set `number_index`; if the anchor repeats, set its 1-based `occurrence`. The expected unit, decimal places and tolerance are explicit. Supported reports are Markdown, TXT, DOCX, PPTX, PDF and XLSX. Office/PDF support requires the `extract` extra. `wbo report validate <manifest>` checks one manifest; `wbo validate` automatically checks manifests in `report-checks/` and `outputs/`.
+
+Passing means only that the selected report values equal the declared calculation over the pinned source files. It does not validate SQL/query completeness, business definitions, omitted dimensions or figures that have no check. A human must review those assumptions.

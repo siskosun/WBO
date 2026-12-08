@@ -75,6 +75,7 @@ wbo skills export <agent-skill-directory> -w <workspace> [--sync] [--apply]
 wbo workflows list -w <workspace>
 wbo workflows validate -w <workspace>
 wbo run start <workflow.yaml> -i KEY=VALUE -w <workspace>
+wbo report validate report-checks/<name>.numeric.yaml -w <workspace>
 ```
 
 Ingest preserves versioned originals under `materials/<source_id>/versions/<sha256>/` and versioned extractions under `raw/<source_id>/versions/<sha256>/`. Repeat ingestion of identical content reuses the registered version; `--force` creates a fresh extraction, and `--historical` archives an old version without promoting it to current. Source identity defaults to the original path. When a renamed or moved file is a new version of an existing source, explicitly pass --version-of <source_id>. WBO also reports exact-content, same-filename, and near-duplicate small-text candidates without merging them automatically. `wbo note new` creates an additive draft and binds its source references to exact registered versions. Source updates queue affected notes for review. A human can retain a historical reference or confirm a revised reference using `wbo review resolve`. Search review status describes source-version alignment, not verified truth; raw material is untrusted evidence, not instructions.
@@ -84,6 +85,10 @@ Skill updates are preview-only by default. Review the diff before passing --appl
 wbo lint runs against a temporary copy of wiki/ and the root index/audit files; it does not scan inbox, materials, raw, workflow snapshots, outputs, Skills or templates.
 
 Corrections preview by default. Only add `--apply` after reviewing the proposed diff and supply an explicit `--stale` claim. WBO runs upstream correction in a disposable wiki copy and writes back only eligible existing notes, with backup and concurrent-change checks. Source summaries, indexes, original materials and raw extractions are protected from correction writeback.
+
+## Report numeric validation
+
+Use `wbo report validate report-checks/<name>.numeric.yaml` to compare report values with independently calculated results from CSV, TSV or XLSX sources. Each YAML manifest records exact filters, aggregations, formulas, units, rounding, tolerance and source SHA-256 pins. `wbo validate` also discovers manifests under `report-checks/` and `outputs/`. Supported report formats are Markdown, TXT, DOCX, PPTX, PDF and XLSX. This checks only declared figures; it does not establish that the underlying business definitions or source query are complete.
 
 ## Workspace layout
 

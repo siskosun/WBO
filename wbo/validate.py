@@ -195,5 +195,21 @@ def validate_workspace(workspace,check_secrets=False,deep=False):
                 if current in seen:
                     errors.append({'path':relative,'message':'claim {} creates a supersedes cycle'.format(ident)});break
                 seen.add(current);current=chain[current]
+    from .report_numeric import validate_report_manifest
+    report_manifests=[]
+    for folder in ("report-checks","outputs"):
+        root=workspace/folder
+        if root.exists() and not root.is_symlink():
+            report_manifests.extend(sorted(root.rglob("*.numeric.yaml")))
+            report_manifests.extend(sorted(root.rglob("*.numeric.yml")))
+    for manifest_path in report_manifests:
+        if manifest_path.is_symlink():
+            errors.append({"path":str(manifest_path.relative_to(workspace)),"message":"symbolic-link report manifest is not allowed"})
+            continue
+        numeric=validate_report_manifest(workspace,manifest_path.relative_to(workspace))
+        for message in numeric["errors"]:
+            errors.append({"path":str(manifest_path.relative_to(workspace)),"message":message})
+        for message in numeric["warnings"]:
+            warnings.append({"path":str(manifest_path.relative_to(workspace)),"message":message})
     warnings.extend(_skill_drift(workspace))
     return {"ok":not errors,"errors":errors,"warnings":warnings,"error_count":len(errors),"warning_count":len(warnings)}

@@ -1,0 +1,46 @@
+schema_version: 1
+
+# Keep this manifest in report-checks/ so it can be version-controlled separately
+# from generated files under outputs/.
+report:
+  path: outputs/report.docx
+
+sources:
+  metrics:
+    path: materials/metrics.csv
+    # Add the SHA-256 printed by an initial validation run to lock this data version.
+    # sha256: "64-character-sha256"
+
+checks:
+  - id: d30_cost_2026
+    description: 2026 iOS D30 retained-user media cost
+    target:
+      # The anchor must appear before the report value.
+      anchor: "2026年 D30 留存成本："
+      # If multiple numbers follow the anchor, specify their zero-based position.
+      # number_index: 0
+      # If the anchor appears more than once, specify its 1-based occurrence.
+      # occurrence: 1
+    unit: "元/人"
+    inputs:
+      media_spend:
+        source: metrics
+        column: value
+        filters:
+          metric: media_spend
+          platform: douyin_ios
+          period: "2026-08"
+        aggregation: sum
+        expected_rows: 1
+      d30_users:
+        source: metrics
+        column: value
+        filters:
+          metric: d30_users
+          platform: douyin_ios
+          period: "2026-08"
+        aggregation: sum
+        expected_rows: 1
+    formula: "media_spend / d30_users"
+    decimals: 2
+    tolerance: "0"
