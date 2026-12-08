@@ -58,7 +58,7 @@ def _parser():
     item=ss.add_parser("list");item.add_argument("-w","--workspace")
     item=ss.add_parser("check");item.add_argument("-w","--workspace")
     item=ss.add_parser("update");item.add_argument("name");item.add_argument("-w","--workspace");item.add_argument("--apply",action="store_true")
-    item=ss.add_parser("export");item.add_argument("destination",nargs="?");item.add_argument("-w","--workspace");item.add_argument("--name");item.add_argument("--auto",action="store_true");item.add_argument("--sync",action="store_true");item.add_argument("--apply",action="store_true")
+    item=ss.add_parser("export");item.add_argument("destination",nargs="?");item.add_argument("-w","--workspace");item.add_argument("--name");item.add_argument("--auto",action="store_true");item.add_argument("--sync",action="store_true");item.add_argument("--apply",action="store_true");item.add_argument("--include-plugins",action="store_true");item.add_argument("--prune-plugins",action="store_true");item.add_argument("--force-takeover",action="store_true")
     ss.add_parser("targets")
     workflows=commands.add_parser("workflows");ws=workflows.add_subparsers(dest="workflows_command",required=True)
     item=ws.add_parser("list");item.add_argument("-w","--workspace")
@@ -165,7 +165,7 @@ def main(argv=None):
             targets=detect_skill_targets() if args.auto else [{"path":args.destination}] if args.destination else []
             if not targets:raise ValueError("No Skills target found. Set WBO_SKILLS_DIR or specify a destination.")
             if args.auto and args.apply and len(targets)>1:raise ValueError("Select one target with WBO_SKILLS_DIR before applying.")
-            _emit({"targets":targets,"results":[export_skills(workspace,Path(t["path"]).expanduser(),args.name,args.sync,args.apply) for t in targets]});return 0
+            _emit({"targets":targets,"results":[export_skills(workspace,Path(t["path"]).expanduser(),args.name,args.sync,args.apply,include_plugins=args.include_plugins,prune_plugins=args.prune_plugins,force_takeover=args.force_takeover) for t in targets]});return 0
         if args.command=="workflows":
             items=list_workflows(workspace)
             if args.workflows_command=="list":_emit(items);return 0

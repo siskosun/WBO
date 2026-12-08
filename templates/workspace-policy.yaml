@@ -1,0 +1,17 @@
+schema_version: 1
+
+# Optional workspace governance policy stored at manifests/workspace-policy.yaml.
+# Every listed required plugin must be installed, enabled and within the allowed version range.
+required_plugins: []
+#  - id: company-baseline
+#    layer: baseline
+#    min_version: "1.0.0"
+
+# Optional allowlist map of plugin_id -> {min_version, max_version}. Omit or set null to allow any valid declarative plugin.
+allowed_plugins: null
+
+# Require every report-producing workflow output step (.md/.docx/.pptx/.pdf/.xlsx) to bind a numeric check manifest.
+require_numeric_checks_for_outputs: false
+
+# Treat missing external CLI tools in plugin requires_tools as validation errors instead of warnings.
+require_tools_present: false

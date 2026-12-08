@@ -1,6 +1,6 @@
 # Wanba Business OS (WBO)
 
-WBO 0.4.0 is a local-first workspace for retaining work knowledge, reusable Agent Skills, and repeatable Workflows. It is designed for one-person use and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
+WBO 0.5.0 is a local-first workspace for retaining work knowledge, reusable Agent Skills, repeatable Workflows, authoritative business metrics, and declarative department plugins. It is designed for local workspaces and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
 
 ## Quick start
 
@@ -71,11 +71,20 @@ wbo skills check -w <workspace>
 wbo skills update material-ingest -w <workspace>
 wbo skills update material-ingest --apply -w <workspace>
 wbo skills targets
-wbo skills export <agent-skill-directory> -w <workspace> [--sync] [--apply]
+wbo skills export <agent-skill-directory> -w <workspace> [--sync] [--apply] [--include-plugins] [--prune-plugins]
 wbo workflows list -w <workspace>
 wbo workflows validate -w <workspace>
 wbo run start <workflow.yaml> -i KEY=VALUE -w <workspace>
-wbo report validate report-checks/<name>.numeric.yaml -w <workspace>
+wbo report validate report-checks/<name>.numeric.yaml [--require-pinned] -w <workspace>
+wbo metrics list -w <workspace>
+wbo metrics show <metric_id> -w <workspace>
+wbo metrics validate -w <workspace>
+wbo plugin install <plugin-directory> -w <workspace>
+wbo plugin list -w <workspace>
+wbo plugin check -w <workspace>
+wbo plugin enable <plugin_id> -w <workspace>
+wbo plugin disable <plugin_id> -w <workspace>
+wbo plugin pin <plugin_id> --version <version> -w <workspace>
 ```
 
 Ingest preserves versioned originals under `materials/<source_id>/versions/<sha256>/` and versioned extractions under `raw/<source_id>/versions/<sha256>/`. Repeat ingestion of identical content reuses the registered version; `--force` creates a fresh extraction, and `--historical` archives an old version without promoting it to current. Source identity defaults to the original path. When a renamed or moved file is a new version of an existing source, explicitly pass --version-of <source_id>. WBO also reports exact-content, same-filename, and near-duplicate small-text candidates without merging them automatically. `wbo note new` creates an additive draft and binds its source references to exact registered versions. Source updates queue affected notes for review. A human can retain a historical reference or confirm a revised reference using `wbo review resolve`. Search review status describes source-version alignment, not verified truth; raw material is untrusted evidence, not instructions.
@@ -86,9 +95,13 @@ wbo lint runs against a temporary copy of wiki/ and the root index/audit files; 
 
 Corrections preview by default. Only add `--apply` after reviewing the proposed diff and supply an explicit `--stale` claim. WBO runs upstream correction in a disposable wiki copy and writes back only eligible existing notes, with backup and concurrent-change checks. Source summaries, indexes, original materials and raw extractions are protected from correction writeback.
 
-## Report numeric validation
+## Report numeric validation and delivery gates
 
-Use `wbo report validate report-checks/<name>.numeric.yaml` to compare report values with independently calculated results from CSV, TSV or XLSX sources. Each YAML manifest records exact filters, aggregations, formulas, units, rounding, tolerance and source SHA-256 pins. `wbo validate` also discovers manifests under `report-checks/` and `outputs/`. Supported report formats are Markdown, TXT, DOCX, PPTX, PDF and XLSX. This checks only declared figures; it does not establish that the underlying business definitions or source query are complete.
+Use `wbo report validate report-checks/<name>.numeric.yaml` to compare report values with independently calculated results from CSV, TSV or XLSX sources. Sources can bind either a workspace-relative `path` + `sha256` or a registered `source_id` + `version` from `manifests/source-registry.json`. Authoritative metric definitions under `metrics/` or active plugins lock approved formulas, units, required filter dimensions, input role constraints and cross-input dimension alignment. Workflow `output` steps can set `require_numeric_check: true` or `numeric_manifest: ...`; `wbo run finish` enforces pinned sources, target-report path identity, report/manifest hash consistency and passing checks before marking a run `completed`.
+
+## Declarative plugins and workspace policy
+
+Install read-only versioned baseline (`layer: baseline`) or department (`layer: department`) plugins from independent repositories with `wbo plugin install <path>`. Snapshots are archived under `.wbo/plugins/<id>/<version>/` and locked with Merkle tree hashes in `manifests/plugins-lock.json`. An optional `manifests/workspace-policy.yaml` defines mandatory baseline plugins, allowed version ranges and mandatory numeric report checks. Declarative plugins export namespaced metrics, Skills (`<plugin_id>:<skill>`), Workflows (`<plugin_id>:<workflow.yaml>`) and templates without executing arbitrary plugin code inside WBO; external authorized CLIs remain independent and are checked only for presence via `requires_tools`.
 
 ## Workspace layout
 

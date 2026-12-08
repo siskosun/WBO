@@ -25,7 +25,7 @@ class build_py(_build_py):
             target=resource_dir/relative
             target.parent.mkdir(parents=True,exist_ok=True)
             if source.is_dir():
-                shutil.copytree(source,target,dirs_exist_ok=True)
+                shutil.copytree(source,target,dirs_exist_ok=True,ignore=shutil.ignore_patterns("__pycache__","*.pyc","*.pyo"))
                 self._resource_outputs.extend(str(p) for p in target.rglob("*") if p.is_file())
             else:
                 shutil.copy2(source,target)

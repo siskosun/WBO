@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+- Enforce numeric report verification as a hard delivery gate on `wbo run finish` when workflow outputs declare `require_numeric_check` or `numeric_manifest`, binding report, manifest and pinned-source digests in the hash-chained run log.
+- Deduplicate horizontally merged cells and nested tables when extracting Word (`.docx`) report blocks.
+- Bind `.numeric.yaml` sources directly to registered `source_id + version` archives, surface stale report manifests in `wbo review list`, and tokenize numeric formula literals directly to `Decimal` without `float` truncation.
+- Add authoritative metric contracts (`wbo metrics`) locking approved formula structure, units, input roles and cross-input filter alignment to prevent inverted ratios or dimension drift.
+- Add declarative versioned plugins (`wbo plugin`), Merkle tree lockfiles (`manifests/plugins-lock.json`), workspace baseline policies (`manifests/workspace-policy.yaml`), namespaced Workflow/Skill resolution and per-run plugin asset archiving.
+- Protect global client Skill exports across multiple workspaces and preserve user-modified exported files.
+- Verify bundled resources and true offline wheel installation (`--no-index --no-deps`) in `scripts/verify_wheel.py`.
+
 ## 0.4.0
 
 - Add deterministic report numeric validation with source filters, aggregations, expected row counts, formulas, unit checks and report anchors; run manifests individually or through wbo validate.

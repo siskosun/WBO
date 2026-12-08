@@ -16,7 +16,7 @@ wbo workflows validate -w "<WORKSPACE>"
 wbo run start "<WORKFLOW_FILE>" -i "KEY=VALUE" -w "<WORKSPACE>"
 ```
 
-Repeat -i for declared inputs. Path inputs must be inside the workspace. For secrets use -i "token=@env:VARIABLE_NAME". Read returned run_id, snapshot_path, inputs and resolved_outputs. Use the snapshots rather than subsequently edited inputs or YAML.
+Repeat -i for declared inputs. Workflows from active plugins use "<PLUGIN_ID>:<WORKFLOW_FILE>". Path inputs must be inside the workspace. For secrets use -i "token=@env:VARIABLE_NAME". Read returned run_id, snapshot_path, inputs, resolved_outputs and resolved_numeric_manifests. Use the snapshots rather than subsequently edited inputs or YAML. When an output step requires numeric verification, populate its resolved numeric manifest with pinned sources and ensure wbo report validate --require-pinned passes before calling wbo run finish.
 
 ## Execute steps
 

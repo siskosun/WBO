@@ -1,0 +1,15 @@
+schema_version: 1
+id: example-department
+name: "Example Department Plugin"
+version: "1.0.0"
+layer: department
+department: "analytics"
+description: "Declarative department plugin bundling domain metrics, Skills, Workflows and templates."
+min_wbo_version: "0.5.0"
+depends_on: []
+requires_tools: []
+exports:
+  skills_dir: skills
+  workflows_dir: workflows
+  templates_dir: templates
+  metrics_dir: metrics
