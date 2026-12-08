@@ -56,7 +56,7 @@ def _source_value(workspace,source,registry):
     if path.is_symlink() or not path.is_file():raise ValueError("source file missing or unsafe: "+relative)
     match=lookup_path(registry,relative)
     if not match:raise ValueError("numeric input is not a registered WBO source: "+relative)
-    source_record,version=match
+    _,version=match
     if relative!=version.get("original_path"):raise ValueError("numeric input must reference the archived original, not an extraction snapshot: "+relative)
     if version.get("sha256")!=digest:raise ValueError("source hash does not match the registered source version: "+relative)
     integrity_errors=verify_version(workspace,version,deep=True)
@@ -75,20 +75,7 @@ def _source_value(workspace,source,registry):
             for index,record in enumerate(reader,1):
                 if index==row:return _decimal(record.get(column),relative+" row "+str(row)+" "+column)
         raise ValueError("CSV data row not found: "+str(row))
-    if suffix==".json":
-        pointer=locator.get("json_pointer")
-        if not isinstance(pointer,str) or (pointer and not pointer.startswith("/")):raise ValueError("JSON pointer must use RFC 6901 syntax")
-        value=json.loads(path.read_text(encoding="utf-8"))
-        if pointer:
-            for token in pointer[1:].split("/"):
-                token=token.replace("~1","/").replace("~0","~")
-                if isinstance(value,list):
-                    try:value=value[int(token)]
-                    except (ValueError,IndexError):raise ValueError("JSON pointer not found: "+pointer) from None
-                elif isinstance(value,dict) and token in value:value=value[token]
-                else:raise ValueError("JSON pointer not found: "+pointer)
-        return _decimal(value,relative+" "+(pointer or "/"))
-    if suffix in {".xlsx",".xlsm"}:
+    if suffix==".xlsx":
         sheet,cell=locator.get("sheet"),locator.get("cell")
         if not isinstance(sheet,str) or not isinstance(cell,str):raise ValueError("XLSX locator requires sheet and cell")
         try:from openpyxl import load_workbook
@@ -98,7 +85,7 @@ def _source_value(workspace,source,registry):
             if sheet not in workbook.sheetnames:raise ValueError("XLSX sheet not found: "+sheet)
             return _decimal(workbook[sheet][cell].value,relative+" "+sheet+"!"+cell)
         finally:workbook.close()
-    raise ValueError("unsupported source format: "+suffix+" (CSV, JSON, XLSX supported)")
+    raise ValueError("unsupported source format: "+suffix+" (CSV and XLSX supported)")
 
 def _report_text(path):
     if path.suffix.lower() in {".md",".txt"}:return path.read_text(encoding="utf-8")
@@ -122,7 +109,7 @@ def validate_report_numbers(workspace,spec_path):
     if report_path.is_symlink() or not report_path.is_file():raise ValueError("report missing or unsafe: "+report_ref)
     report=_report_text(report_path)
     inputs,checks=spec.get("inputs"),spec.get("checks")
-    if not isinstance(inputs,dict) or not isinstance(checks,list) or not checks:raise ValueError("spec requires inputs mapping and non-empty checks list")
+    if not isinstance(inputs,dict) or not inputs or not isinstance(checks,list) or not checks:raise ValueError("spec requires a non-empty inputs mapping and checks list")
     loaded,source_errors={},{}
     registry=load_registry(workspace)
     for name,source in inputs.items():
@@ -142,6 +129,7 @@ def validate_report_numbers(workspace,spec_path):
         if not isinstance(unit,str) or not unit.strip():errors.append("unit must be a non-empty explicit unit label")
         expression=check.get("expression")
         names=set(re.findall(r"\b[A-Za-z][A-Za-z0-9_]*\b",expression)) if isinstance(expression,str) else set()
+        if not names:errors.append("expression must reference at least one registered source input")
         for name in sorted(names & source_errors.keys()):errors.append("input "+name+": "+source_errors[name])
         values={name:loaded[name] for name in names if name in loaded}
         calculated=None;display=check.get("expected_display")

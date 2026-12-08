@@ -15,8 +15,7 @@ Use when a report contains material financial, operational, acquisition, retenti
 2. Create a sidecar YAML from templates/report-validation.example.yaml. Pin every input to the archived original path and exact source SHA-256.
 3. Define each input locator:
    - CSV: 1-based data row after the header and exact column name.
-   - JSON: RFC 6901 JSON Pointer.
-   - XLSX/XLSM: sheet name and cell address.
+   - XLSX: sheet name and cell address.
 4. Define the calculation as a restricted arithmetic expression over named inputs. State the output unit, decimal places, and expected display using round-half-up.
 5. Set report_anchor to an exact, unique fragment from the final report containing the expected displayed numeric value exactly once as a numeric token and the declared unit.
 6. Run wbo report validate <spec.yaml>. Fix the report or evidence-backed specification for every failed check. Do not remove checks, widen tolerances, or alter rounding only to make the result pass.
@@ -24,7 +23,7 @@ Use when a report contains material financial, operational, acquisition, retenti
 
 ## Output and limitations
 
-A passing check establishes agreement among the pinned source values, the stated formula, the expected formatted value, and the exact report fragment. It does not establish that source collection was correct, that the selected formula or unit definition is appropriate, or that an inference is causally valid. Record unresolved metric-definition or source-quality issues separately. The arithmetic expression is not Python and must not contain function calls or executable code.
+A passing check establishes agreement among the pinned source values, the stated formula, the expected formatted value, and the exact report fragment. It does not establish that source collection was correct, that the selected formula or unit definition is appropriate, or that an inference is causally valid. Record unresolved metric-definition or source-quality issues separately. The arithmetic expression is not Python and must not contain function calls or executable code. Numeric source cells must contain plain numeric values; define unit conversions explicitly in the expression.
 
 ## Failure cases
 

@@ -89,7 +89,7 @@ Corrections preview by default. Only add `--apply` after reviewing the proposed 
 
 ## Report number validation
 
-For decision-driving numbers in a report, create a sidecar from templates/report-validation.example.yaml and run `wbo report validate <spec.yaml>`. Each input must point to a registered archived original with its exact SHA-256 and a CSV, JSON or XLSX locator. A restricted arithmetic expression recalculates the value; the exact report fragment must contain the calculated display and declared unit. Markdown, TXT and DOCX reports are supported. See docs/workspace-format.md for the schema and limitations. A pass establishes agreement between pinned inputs, formula and rendered text; it does not prove that the source data or metric definition is correct.
+For decision-driving numbers in a report, create a sidecar from templates/report-validation.example.yaml and run `wbo report validate <spec.yaml>`. Each input must point to a registered archived original with its exact SHA-256 and a CSV or XLSX locator. A restricted arithmetic expression recalculates the value; the exact report fragment must contain the calculated display and declared unit. Markdown, TXT and DOCX reports are supported. See docs/workspace-format.md for the schema and limitations. A pass establishes agreement between pinned inputs, formula and rendered text; it does not prove that the source data or metric definition is correct.
 
 ## Workspace layout
 
