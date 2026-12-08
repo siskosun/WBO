@@ -25,3 +25,15 @@ def test_query_terms_are_deduplicated_and_frontmatter_not_used_as_snippet(tmp_pa
     assert result
     assert "unique_body_evidence" in result[0]["snippet"]
     assert "secret_frontmatter_word" not in result[0]["snippet"]
+
+
+def test_frontmatter_aliases_and_tags_are_searchable_without_leaking_into_snippet(tmp_path):
+    workspace=tmp_path/'workspace';init_workspace(workspace)
+    note=workspace/'wiki'/'concepts'/'retention.md'
+    note.write_text('---\ntitle: 留存机制\naliases: [cohort_retention_alias]\ntags: [retention_tag]\ndescription: 用户留存分析\n---\n\n正文没有目标词。',encoding='utf-8')
+    alias=search_workspace(workspace,'cohort_retention_alias',scope='wiki')
+    assert alias and alias[0]['path']=='wiki/concepts/retention.md'
+    assert alias[0]['title']=='留存机制'
+    assert 'cohort_retention_alias' not in alias[0]['snippet']
+    tag=search_workspace(workspace,'retention_tag',scope='wiki')
+    assert tag and tag[0]['path']=='wiki/concepts/retention.md'
