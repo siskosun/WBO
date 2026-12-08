@@ -7,6 +7,9 @@ import yaml
 from . import __version__
 from .workspace import builtin_skills
 from .util import sha256_file
+WIKILINK=re.compile(r"\[\[[^\]]+\]\]")
+FENCED_BACKTICKS=re.compile(r"(?ms)^\x60{3,}.*?^\x60{3,}[ \t]*$")
+FENCED_TILDES=re.compile(r"(?ms)^~~~.*?^~~~[ \t]*$")
 FM=re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|$)",re.S)
 LINK=re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
 SECRET=[(re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),"private key"),(re.compile(r"\bAKIA[0-9A-Z]{16}\b"),"AWS key"),(re.compile(r"(?i)\b(?:password|passwd|client_secret|access_token)\s*[:=]\s*['\"]?[^\s'\"\n]{8,}"),"credential assignment")]
@@ -71,6 +74,8 @@ def validate_workspace(workspace,check_secrets=False,deep=False):
         for path in wiki.rglob("*.md"):
             if path.is_symlink():continue
             text=path.read_text(encoding="utf-8",errors="replace")
+            prose=FENCED_TILDES.sub("",FENCED_BACKTICKS.sub("",text))
+            if WIKILINK.search(prose):warnings.append({"path":str(path.relative_to(workspace)),"message":"Obsidian wikilink syntax [[...]] is not checked for broken links; use standard relative Markdown links for validation."})
             if text.startswith("---"):
                 data,err=_frontmatter(path)
                 if err:errors.append({"path":str(path.relative_to(workspace)),"message":err})

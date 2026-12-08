@@ -20,7 +20,7 @@ def _parser():
     parser=argparse.ArgumentParser(prog="wbo",description="Wanba Business OS local workspace tools")
     parser.add_argument("--version",action="version",version=f"WBO {__version__}")
     commands=parser.add_subparsers(dest="command",required=True)
-    item=commands.add_parser("init");item.add_argument("path");item.add_argument("--name")
+    item=commands.add_parser("init");item.add_argument("path");item.add_argument("--name");item.add_argument("--obsidian",action="store_true")
     for name in ("status","scan","validate"):
         commands.add_parser(name).add_argument("-w","--workspace")
     commands.choices["scan"].add_argument("--max-file-mb",type=int,default=100)
@@ -77,7 +77,7 @@ def _compare_skills(builtin,installed):
 def main(argv=None):
     args=_parser().parse_args(argv)
     try:
-        if args.command=="init":_emit(init_workspace(Path(args.path),args.name));return 0
+        if args.command=="init":_emit(init_workspace(Path(args.path),args.name,obsidian=args.obsidian));return 0
         if args.command=="skills" and args.skills_command=="targets":_emit(detect_skill_targets());return 0
         workspace=resolve_workspace(getattr(args,"workspace",None))
         if args.command=="status":

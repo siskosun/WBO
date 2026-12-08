@@ -49,3 +49,31 @@ def test_default_workspace_validates(tmp_path):
     root=tmp_path/"workspace";init_workspace(root)
     result=validate_workspace(root)
     assert result["ok"],result["errors"]
+
+
+def test_obsidian_preset_is_opt_in_and_additive(tmp_path):
+    import json
+    plain=tmp_path/'plain';init_workspace(plain)
+    assert not (plain/'.obsidian/app.json').exists()
+    workspace=tmp_path/'obsidian';(workspace/'.obsidian').mkdir(parents=True)
+    app=workspace/'.obsidian/app.json'
+    app.write_text(json.dumps({'showLineNumber':True,'userIgnoreFilters':['private/']}),encoding='utf-8')
+    result=init_workspace(workspace,obsidian=True)
+    config=json.loads(app.read_text(encoding='utf-8'))
+    assert config['showLineNumber'] is True
+    assert config['useMarkdownLinks'] is True
+    assert 'private/' in config['userIgnoreFilters']
+    assert 'raw/' in config['userIgnoreFilters']
+    assert result['obsidian_config']=='.obsidian/app.json'
+    assert '.obsidian/workspace*.json' in (workspace/'.gitignore').read_text(encoding='utf-8')
+
+
+def test_validate_warns_about_wikilinks_but_ignores_code_fences(tmp_path):
+    from wbo.validate import validate_workspace
+    workspace=tmp_path/'workspace';init_workspace(workspace)
+    note=workspace/'wiki'/'concepts'/'wikilinks.md'
+    note.write_text('# Links\\n\\n[[missing-note]]\\n\\n```md\\n[[example-in-code]]\\n```\\n',encoding='utf-8')
+    result=validate_workspace(workspace)
+    warnings=[x for x in result['warnings'] if x['path']=='wiki/concepts/wikilinks.md']
+    assert len(warnings)==1
+    assert 'wikilink' in warnings[0]['message']

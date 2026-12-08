@@ -1,5 +1,5 @@
 from __future__ import annotations
-import os,shutil
+import json,os,shutil
 from pathlib import Path
 from .util import write_json,safe_path
 from .resources import resource_path
@@ -68,7 +68,32 @@ def _ensure_gitignore(root):
             if existing and existing[-1]!="":handle.write("\n")
             handle.write("# WBO local/private workspace data\n"+"\n".join(missing)+"\n")
     return missing
-def init_workspace(path,name=None,install_skills=True):
+def _configure_obsidian(root):
+    target=safe_path(root,'.obsidian/app.json')
+    if target.is_symlink():raise ValueError('Obsidian app.json must not be a symbolic link.')
+    existing={}
+    if target.exists():
+        existing=json.loads(target.read_text(encoding='utf-8'))
+        if not isinstance(existing,dict):raise ValueError('Obsidian app.json must contain a JSON object.')
+    preset=json.loads(resource_path('templates/obsidian/app.json').read_text(encoding='utf-8'))
+    merged=dict(existing)
+    for key,value in preset.items():
+        if key=='userIgnoreFilters':
+            current=merged.get(key,[])
+            if not isinstance(current,list) or any(not isinstance(item,str) for item in current):
+                raise ValueError('Obsidian userIgnoreFilters must be a list of strings.')
+            merged[key]=list(dict.fromkeys(current+value))
+        else:merged.setdefault(key,value)
+    write_json(target,merged)
+    ignore=safe_path(root,'.gitignore')
+    lines=ignore.read_text(encoding='utf-8').splitlines() if ignore.exists() else []
+    entry='.obsidian/workspace*.json'
+    if entry not in lines:
+        with ignore.open('a',encoding='utf-8') as handle:
+            if lines and lines[-1]!='':handle.write(chr(10))
+            handle.write(entry+chr(10))
+    return target.relative_to(root).as_posix()
+def init_workspace(path,name=None,install_skills=True,obsidian=False):
     root=path.expanduser().resolve()
     if root.is_relative_to(_repo_root().resolve()) and (_repo_root()/".git").exists():
         raise ValueError("Create the workspace outside the WBO source checkout.")
@@ -89,6 +114,7 @@ def init_workspace(path,name=None,install_skills=True):
     if not config.exists():
         write_json(config,{"schema_version":1,"workspace_name":name or root.name,"source_roots":["inbox","materials"]});created.append(".wbo/config.json")
     ignore_added=_ensure_gitignore(root);migrated=_migrate_legacy(root)
+    obsidian_config=_configure_obsidian(root) if obsidian else None
     if install_skills:
         for source in sorted(builtin_skills().iterdir()):
             if source.is_dir() and (source/"SKILL.md").is_file():
@@ -99,7 +125,7 @@ def init_workspace(path,name=None,install_skills=True):
             if not target.exists():shutil.copy2(source,target);installed_workflows.append(source.name)
         copied=_copy_tree_additive(resource_path("templates"),safe_path(root,"templates"))
         installed_templates=[Path(item).relative_to(root).as_posix() for item in copied]
-    return {"workspace":str(root),"created":created,"installed_skills":installed,"installed_workflows":installed_workflows,"installed_templates":installed_templates,"migrated_legacy_knowledge":migrated,"gitignore_entries_added":ignore_added}
+    return {"workspace":str(root),"created":created,"installed_skills":installed,"installed_workflows":installed_workflows,"installed_templates":installed_templates,"migrated_legacy_knowledge":migrated,"gitignore_entries_added":ignore_added,"obsidian_config":obsidian_config}
 def resolve_workspace(explicit=None):
     root=Path(explicit or os.environ.get("WBO_WORKSPACE") or Path.cwd()).expanduser().resolve()
     if not root.is_dir() or not safe_path(root,".wbo/config.json").is_file():raise ValueError(f"Not a WBO workspace: {root}. Run 'wbo init <path>' first.")
