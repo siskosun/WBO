@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import ast
 import csv
+import io
 import re
+import tokenize
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from pathlib import Path
 
 import yaml
 
+from .source_registry import find_source, find_version, load_registry, verify_version
 from .util import safe_path, sha256_file
 
 MAX_FILE_BYTES = 100 * 1024 * 1024
@@ -113,9 +116,58 @@ def _headers_and_rows(path, config):
     raise ValueError(f"Unsupported source format: {suffix or '(no extension)'}; use CSV, TSV or XLSX")
 
 
+DECIMAL_LITERAL_RE = re.compile(
+    r"(?:[0-9]+(?:_[0-9]+)*(?:\.[0-9]+(?:_[0-9]+)*)?|\.[0-9]+(?:_[0-9]+)*)(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?"
+)
+ALLOWED_FORMULA_OPS = {"+", "-", "*", "/", "(", ")"}
+
+
 def _load_source(workspace, source_id, config):
-    if not isinstance(config, dict) or not isinstance(config.get("path"), str):
-        raise ValueError(f"Source {source_id!r} must define a workspace-relative path")
+    if not isinstance(config, dict):
+        raise ValueError(f"Source {source_id!r} must be a mapping")
+    if "source_id" in config or "version" in config:
+        reg_source_id = config.get("source_id")
+        reg_version = config.get("version")
+        if not isinstance(reg_source_id, str) or not reg_source_id.strip() or not isinstance(reg_version, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", reg_version):
+            raise ValueError(f"Source {source_id!r} must define valid source_id and 64-hex version")
+        reg_version = reg_version.lower()
+        registry = load_registry(workspace)
+        src_record = find_source(registry, reg_source_id)
+        if src_record is None:
+            raise ValueError(f"Source {source_id!r} references unknown registered source_id: {reg_source_id!r}")
+        ver_record = find_version(src_record, reg_version)
+        if ver_record is None:
+            raise ValueError(f"Source {source_id!r} references unknown version {reg_version[:12]} for {reg_source_id}")
+        ver_errors = verify_version(workspace, ver_record)
+        if ver_errors:
+            raise ValueError("; ".join(ver_errors))
+        archived_rel = ver_record["original_path"]
+        path = safe_path(workspace, archived_rel)
+        if "path" in config and config["path"] is not None:
+            if not isinstance(config["path"], str) or Path(config["path"]).is_absolute():
+                raise ValueError(f"Source {source_id!r} path must be workspace-relative")
+            if safe_path(workspace, Path(config["path"])).resolve() != path.resolve():
+                raise ValueError(
+                    f"Source {source_id!r} path {config['path']!r} does not match registered version path {archived_rel!r}"
+                )
+        if config.get("sha256") is not None:
+            if not isinstance(config["sha256"], str) or config["sha256"].lower() != reg_version:
+                raise ValueError(f"Source {source_id!r} sha256 does not match registered version {reg_version}")
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise ValueError(f"Source file exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB: {archived_rel}")
+        headers, rows = _headers_and_rows(path, config)
+        return {
+            "path": archived_rel,
+            "sha256": reg_version,
+            "pinned": True,
+            "registry_source_id": reg_source_id,
+            "registry_version": reg_version,
+            "headers": headers,
+            "rows": rows,
+        }
+
+    if not isinstance(config.get("path"), str):
+        raise ValueError(f"Source {source_id!r} must define a workspace-relative path or registered source_id+version")
     raw_path = Path(config["path"])
     if raw_path.is_absolute():
         raise ValueError(f"Source {source_id!r} path must be workspace-relative")
@@ -180,48 +232,98 @@ def _aggregate_input(name, config, sources):
         if len(selected) != expected_rows:
             raise ValueError(f"Input {name!r} matched {len(selected)} rows; expected_rows={expected_rows}")
 
-    if aggregation == "count":
-        result = Decimal(len(selected))
-    elif aggregation == "count_distinct":
-        distinct = {_filter_text(row.get(column)) for row in selected if _filter_text(row.get(column))}
-        result = Decimal(len(distinct))
-    elif aggregation == "first":
-        if len(selected) != 1:
-            raise ValueError(f"Input {name!r} uses first but matched {len(selected)} rows; add filters or use an aggregation")
-        result = _decimal(selected[0].get(column), f"Input {name} column {column}")
-    else:
-        values = [_decimal(row.get(column), f"Input {name} column {column}") for row in selected]
-        if aggregation == "sum":
-            result = sum(values, Decimal(0))
-        elif aggregation == "avg":
-            result = sum(values, Decimal(0)) / Decimal(len(values))
-        elif aggregation == "min":
-            result = min(values)
+    with localcontext() as ctx:
+        ctx.prec = 38
+        if aggregation == "count":
+            result = Decimal(len(selected))
+        elif aggregation == "count_distinct":
+            distinct = {_filter_text(row.get(column)) for row in selected if _filter_text(row.get(column))}
+            result = Decimal(len(distinct))
+        elif aggregation == "first":
+            if len(selected) != 1:
+                raise ValueError(f"Input {name!r} uses first but matched {len(selected)} rows; add filters or use an aggregation")
+            result = _decimal(selected[0].get(column), f"Input {name} column {column}")
         else:
-            result = max(values)
+            values = [_decimal(row.get(column), f"Input {name} column {column}") for row in selected]
+            if aggregation == "sum":
+                result = sum(values, Decimal(0))
+            elif aggregation == "avg":
+                result = sum(values, Decimal(0)) / Decimal(len(values))
+            elif aggregation == "min":
+                result = min(values)
+            else:
+                result = max(values)
 
-    return result, {
+    lineage = {
         "kind": "source", "source": source_id, "path": source["path"],
         "sha256": source["sha256"], "column": column, "aggregation": aggregation,
         "filters": filters, "matched_rows": len(selected), "value": str(result),
     }
+    if source.get("registry_source_id"):
+        lineage["registry_source_id"] = source["registry_source_id"]
+        lineage["registry_version"] = source["registry_version"]
+    return result, lineage
 
 
-def _eval_node(node, values):
+def parse_formula_ast(formula):
+    if not isinstance(formula, str) or not formula.strip() or len(formula) > 512:
+        raise ValueError("Each check must define a formula of at most 512 characters")
+    literals = {}
+    rewritten = []
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(formula).readline))
+    except tokenize.TokenError as exc:
+        raise ValueError(f"Invalid formula: {exc}") from None
+    for tok in tokens:
+        if tok.type in {tokenize.ENCODING, tokenize.NEWLINE, tokenize.NL, tokenize.ENDMARKER}:
+            continue
+        if tok.type == tokenize.NUMBER:
+            if not DECIMAL_LITERAL_RE.fullmatch(tok.string):
+                raise ValueError(f"Formula contains unsupported numeric literal: {tok.string!r}")
+            placeholder = f"__lit_{len(literals)}"
+            literals[placeholder] = Decimal(tok.string.replace("_", ""))
+            rewritten.append(placeholder)
+        elif tok.type == tokenize.NAME:
+            if tok.string.startswith("__lit_"):
+                raise ValueError(f"Reserved identifier in formula: {tok.string}")
+            rewritten.append(tok.string)
+        elif tok.type == tokenize.OP and tok.string in ALLOWED_FORMULA_OPS:
+            rewritten.append(tok.string)
+        else:
+            raise ValueError("Formula supports only numeric literals, input names, parentheses and + - * / operators")
+    if not rewritten:
+        raise ValueError("Each check must define a non-empty formula")
+    try:
+        tree = ast.parse(" ".join(rewritten), mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"Invalid formula: {exc.msg}") from None
+    nodes = list(ast.walk(tree))
+    if len(nodes) > 100:
+        raise ValueError("Formula is too complex")
+    for node in nodes:
+        if not isinstance(
+            node,
+            (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Name, ast.Load, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.UAdd, ast.USub),
+        ):
+            raise ValueError("Formula supports only numeric literals, input names, parentheses and + - * / operators")
+    return tree, literals
+
+
+def _eval_node(node, values, literals):
     if isinstance(node, ast.Expression):
-        return _eval_node(node.body, values)
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
-        return Decimal(str(node.value))
+        return _eval_node(node.body, values, literals)
     if isinstance(node, ast.Name):
+        if node.id in literals:
+            return literals[node.id]
         if node.id not in values:
             raise ValueError(f"Formula references an undefined input: {node.id}")
         return values[node.id]
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-        value = _eval_node(node.operand, values)
+        value = _eval_node(node.operand, values, literals)
         return value if isinstance(node.op, ast.UAdd) else -value
     if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
-        left = _eval_node(node.left, values)
-        right = _eval_node(node.right, values)
+        left = _eval_node(node.left, values, literals)
+        right = _eval_node(node.right, values, literals)
         if isinstance(node.op, ast.Add):
             return left + right
         if isinstance(node.op, ast.Sub):
@@ -235,16 +337,8 @@ def _eval_node(node, values):
 
 
 def _evaluate_formula(formula, values):
-    if not isinstance(formula, str) or not formula.strip() or len(formula) > 512:
-        raise ValueError("Each check must define a formula of at most 512 characters")
-    try:
-        tree = ast.parse(formula, mode="eval")
-    except SyntaxError as exc:
-        raise ValueError(f"Invalid formula: {exc.msg}") from None
-    nodes = list(ast.walk(tree))
-    if len(nodes) > 100:
-        raise ValueError("Formula is too complex")
-    used = {node.id for node in nodes if isinstance(node, ast.Name)}
+    tree, literals = parse_formula_ast(formula)
+    used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and node.id not in literals}
     missing = sorted(used - set(values))
     unused = sorted(set(values) - used)
     if missing:
@@ -252,7 +346,9 @@ def _evaluate_formula(formula, values):
     if unused:
         raise ValueError(f"Formula has unused inputs: {unused}")
     try:
-        result = _eval_node(tree, values)
+        with localcontext() as ctx:
+            ctx.prec = 38
+            result = _eval_node(tree, values, literals)
     except (InvalidOperation, ZeroDivisionError) as exc:
         raise ValueError(f"Formula calculation failed: {exc}") from None
     if not result.is_finite():
@@ -441,7 +537,7 @@ def _validate_check(check, blocks, sources):
     values = {}
     input_details = {}
     for name, config in inputs.items():
-        if not isinstance(name, str) or not name.isidentifier():
+        if not isinstance(name, str) or not name.isidentifier() or name.startswith("__lit_"):
             raise ValueError(f"Invalid input name in check {check_id!r}: {name!r}")
         values[name], input_details[name] = _aggregate_input(name, config, sources)
     expected = _evaluate_formula(check.get("formula"), values)
@@ -534,11 +630,15 @@ def validate_report_manifest(workspace, manifest_path, *, require_pinned_sources
             try:
                 loaded = _load_source(workspace, source_id, config)
                 sources[source_id] = loaded
-                result["sources"][source_id] = {
+                source_entry = {
                     "path": loaded["path"],
                     "sha256": loaded["sha256"],
                     "pinned": bool(loaded.get("pinned")),
                 }
+                if loaded.get("registry_source_id"):
+                    source_entry["registry_source_id"] = loaded["registry_source_id"]
+                    source_entry["registry_version"] = loaded["registry_version"]
+                result["sources"][source_id] = source_entry
                 if not loaded.get("pinned"):
                     if require_pinned_sources:
                         result["errors"].append(

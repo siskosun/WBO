@@ -63,8 +63,38 @@ def list_reviews(workspace):
             acknowledged=any(isinstance(r,dict) and r.get("source_id")==source["source_id"] and r.get("from_version")==version and r.get("reviewed_against")==latest and r.get("disposition")=="historical" and r.get("note_body_sha256")==_body_hash(body) for r in reviews)
             (historical if acknowledged else pending).append(event)
     missing=[{"source_id":s["source_id"],"version":s["latest_version"],"display_name":s["display_name"]} for s in registry["sources"] if (s["source_id"],s["latest_version"]) not in summaries]
-    return {"pending_review":pending,"historical":historical,"legacy":legacy,"invalid":invalid,"missing_source_summary":missing,
-            "summary":{"pending_review":len(pending),"historical":len(historical),"legacy":len(legacy),"invalid":len(invalid),"missing_source_summary":len(missing)}}
+    stale_checks=[]
+    for folder in ("report-checks","outputs"):
+        root=safe_path(workspace,folder)
+        if not root.exists() or root.is_symlink():continue
+        for manifest_path in sorted(list(root.rglob("*.numeric.yaml"))+list(root.rglob("*.numeric.yml"))):
+            if manifest_path.is_symlink() or not manifest_path.is_file():continue
+            try:
+                safe_path(workspace,manifest_path)
+                manifest=yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+            except (ValueError,yaml.YAMLError,UnicodeError,OSError):
+                continue
+            if not isinstance(manifest,dict) or not isinstance(manifest.get("sources"),dict):continue
+            rep=manifest.get("report")
+            report_rel=rep.get("path") if isinstance(rep,dict) else rep if isinstance(rep,str) else None
+            rel_manifest=manifest_path.relative_to(workspace).as_posix()
+            for alias,cfg in manifest["sources"].items():
+                if not isinstance(cfg,dict):continue
+                sid=cfg.get("source_id");ver=cfg.get("version")
+                if not isinstance(sid,str) or not isinstance(ver,str):continue
+                src=indexed.get(sid);ver_low=ver.lower()
+                if not src or not find_version(src,ver_low):continue
+                if ver_low!=src["latest_version"]:
+                    stale_checks.append({
+                        "manifest":rel_manifest,
+                        "report":report_rel,
+                        "source_alias":alias,
+                        "source_id":sid,
+                        "referenced_version":ver_low,
+                        "latest_version":src["latest_version"],
+                    })
+    return {"pending_review":pending,"historical":historical,"legacy":legacy,"invalid":invalid,"missing_source_summary":missing,"stale_report_checks":stale_checks,
+            "summary":{"pending_review":len(pending),"historical":len(historical),"legacy":len(legacy),"invalid":len(invalid),"missing_source_summary":len(missing),"stale_report_checks":len(stale_checks)}}
 
 def resolve_review(workspace,note,source_id,disposition,actor):
     if disposition not in {"historical","revised"}:raise ValueError("Choose historical or revised")

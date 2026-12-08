@@ -142,6 +142,8 @@ def validate_workspace(workspace,check_secrets=False,deep=False):
         review=list_reviews(workspace)
         for row in review["pending_review"]:
             warnings.append({"path":row["note"],"message":f"Source update requires review: {row['source_id']} {row['referenced_version'][:12]} -> {row['latest_version'][:12]}"})
+        for row in review.get("stale_report_checks",[]):
+            warnings.append({"path":row["manifest"],"message":f"Report numeric manifest references older source version: {row['source_id']} {row['referenced_version'][:12]} -> {row['latest_version'][:12]}"})
     except (ValueError,KeyError,TypeError,OSError) as exc:
         errors.append({"path":"manifests/source-registry.json","message":str(exc)})
         registry={"sources":[]}
