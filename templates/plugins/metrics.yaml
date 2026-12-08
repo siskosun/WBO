@@ -1,0 +1,35 @@
+schema_version: 1
+
+# Reference template for plugin or workspace metrics/*.yaml files.
+# Department plugins must prefix every metric ID with '<plugin_id>.'.
+# Baseline plugins ('layer: baseline') may define 'canonical.*' or '<plugin_id>.*'.
+metrics:
+  - id: example-department.spend_wan
+    title: "Department Spend (10k CNY)"
+    unit: "万元"
+    approved_formula: "spend / 10000"
+    required_filters: ["period", "platform"]
+    min_decimals: 1
+    max_decimals: 2
+    inputs:
+      spend:
+        allowed_aggregations: ["sum"]
+        required_filter_values:
+          metric: "media_spend"
+
+  - id: example-department.roi_pct
+    title: "Department Gross ROI (%)"
+    derives_from: example-department.spend_wan
+    unit: "%"
+    approved_formula: "(revenue / spend) * 100"
+    required_filters: ["period", "platform"]
+    align_filters: ["period", "platform"]
+    inputs:
+      revenue:
+        allowed_aggregations: ["sum"]
+        required_filter_values:
+          metric: "gross_revenue"
+      spend:
+        allowed_aggregations: ["sum"]
+        required_filter_values:
+          metric: "media_spend"

@@ -12,8 +12,8 @@ from pathlib import Path
 import yaml
 
 from . import __version__
-from .metrics import load_metrics_catalog
-from .util import file_lock, safe_path, sha256_file, write_json
+from .metrics import _load_metrics_from_dir, load_metrics_catalog
+from .util import atomic_write_text, file_lock, safe_path, sha256_file, write_json
 
 PLUGIN_ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)*$")
@@ -727,6 +727,202 @@ def resolve_skill_dir(workspace: Path, skill_ref: str, *, default_plugin: str | 
     if (local / "SKILL.md").is_file():
         return local, None
     raise ValueError(f"Missing Skill: {skill_ref}")
+
+
+def init_plugin(
+    destination: str | Path,
+    plugin_id: str,
+    *,
+    name: str | None = None,
+    layer: str = "department",
+    department: str | None = None,
+) -> dict:
+    """Scaffold a valid declarative WBO plugin repository outside workspaces and the public checkout."""
+    if not isinstance(plugin_id, str) or not PLUGIN_ID_RE.fullmatch(plugin_id) or plugin_id in RESERVED_PLUGIN_IDS:
+        raise ValueError(f"Invalid or reserved plugin id: {plugin_id!r}")
+    if layer not in LAYERS:
+        raise ValueError(f"Plugin layer must be 'department' or 'baseline', got {layer!r}")
+    display_name = (name or f"{plugin_id.replace('-', ' ').title()} Plugin").strip()
+    dept = (department or plugin_id).strip()
+    if not display_name or not dept:
+        raise ValueError("Plugin name and department must be non-empty strings")
+
+    raw_dest = Path(destination).expanduser()
+    if raw_dest.is_symlink():
+        raise ValueError(f"Symbolic link destination is not allowed: {raw_dest}")
+    root = raw_dest.resolve()
+    repo_root = Path(__file__).resolve().parents[1].resolve()
+    if root.is_relative_to(repo_root) and (repo_root / ".git").exists():
+        raise ValueError("Create the plugin outside the WBO source checkout.")
+    for ancestor in (root, *root.parents):
+        if (ancestor / ".wbo" / "config.json").exists():
+            raise ValueError("Create the plugin in an independent directory outside any WBO workspace.")
+    if (root / "plugin.yaml").exists():
+        raise FileExistsError(f"Plugin manifest already exists: {root / 'plugin.yaml'}")
+
+    root.mkdir(parents=True, exist_ok=True)
+    metric_ns = "canonical" if layer == "baseline" else plugin_id
+    skill_slug = f"{plugin_id}-analysis"
+    wf_filename = f"{plugin_id}-report.yaml"
+
+    manifest_payload = {
+        "schema_version": 1,
+        "id": plugin_id,
+        "name": display_name,
+        "version": "0.1.0",
+        "layer": layer,
+        "department": dept,
+        "description": f"Declarative {dept} metrics, Skills, Workflows and templates.",
+        "min_wbo_version": "0.5.0",
+        "depends_on": [],
+        "requires_tools": [],
+        "exports": {
+            "skills_dir": "skills",
+            "workflows_dir": "workflows",
+            "templates_dir": "templates",
+            "metrics_dir": "metrics",
+        },
+    }
+
+    metrics_yaml = f"""schema_version: 1
+
+# Authoritative {dept} metric definitions ({metric_ns}.* namespace).
+# Formulas allow only input role names, numeric literals, parentheses and + - * / operators.
+metrics:
+  - id: {metric_ns}.sample_total
+    title: "{display_name} Sample Total"
+    unit: "元"
+    approved_formula: "amount"
+    required_filters: ["period"]
+    inputs:
+      amount:
+        allowed_aggregations: ["sum"]
+        # Lock long-table metric rows or wide-table column names as needed:
+        # required_filter_values:
+        #   metric: "sample_total"
+        # allowed_columns: ["amount"]
+
+  - id: {metric_ns}.sample_ratio_pct
+    title: "{display_name} Sample Ratio (%)"
+    derives_from: {metric_ns}.sample_total
+    unit: "%"
+    approved_formula: "(numerator / denominator) * 100"
+    required_filters: ["period"]
+    align_filters: ["period"]
+    inputs:
+      numerator:
+        allowed_aggregations: ["sum"]
+      denominator:
+        allowed_aggregations: ["sum"]
+"""
+
+    skill_md = f"""---
+name: {skill_slug}
+description: Perform {dept} analysis using approved metric contracts and source-linked evidence.
+metadata:
+  version: "0.1.0"
+  min_wbo_version: "0.5.0"
+---
+# {display_name} Analysis
+
+1. Run wbo metrics list to inspect active `{metric_ns}.*` metric formulas, units and required filter dimensions.
+2. Export query results from authorized department tools into workspace CSV, TSV or XLSX files, then register them with wbo ingest <file>.
+3. Create a numeric check manifest binding registered `source_id` + `version` and authoritative `metric_id` entries before delivering reports.
+"""
+
+    workflow_yaml = f"""id: {plugin_id}-report
+name: "{display_name} Verified Report"
+version: "0.1.0"
+description: "Compile and verify a {dept} report against pinned sources and approved metrics."
+steps:
+  - id: analyze
+    type: skill
+    name: {plugin_id}:{skill_slug}
+    task: Gather registered source tables and draft the {dept} analysis report.
+  - id: confirm_release
+    type: user_approval
+    prompt: Review metric definitions, scope qualifications and final conclusions before release.
+    risk_level: medium
+    impact: Produces an official {dept} deliverable report.
+  - id: deliver_report
+    type: output
+    path: outputs/{plugin_id}-report.md
+    require_numeric_check: true
+"""
+
+    template_md = f"""# {display_name} Report
+
+## Key Figures
+
+- Sample Total: 0 元
+- Sample Ratio: 0.00%
+
+## Scope and Assumptions
+"""
+
+    gitignore_txt = (
+        "# Never commit raw business data or secrets to a plugin repository\n"
+        "*.csv\n*.tsv\n*.xlsx\n*.xls\n*.parquet\n*.docx\n*.pptx\n*.pdf\n"
+        ".env\n.env.*\n__pycache__/\n*.pyc\n.DS_Store\n"
+    )
+
+    readme_md = f"""# {display_name} (`{plugin_id}`)
+
+Declarative WBO `{layer}` plugin for `{dept}`.
+
+## Structure
+
+- `plugin.yaml`: plugin identity, version, dependencies and external CLI tool names.
+- `metrics/`: authoritative `{metric_ns}.*` metric formulas, units, input roles and dimension alignment rules.
+- `skills/`: reusable Agent Skills (`{plugin_id}:<skill>`).
+- `workflows/`: declarative workflows (`{plugin_id}:<workflow.yaml>`) with report numeric gates.
+- `templates/`: reusable report templates.
+
+## Install and validate
+
+```bash
+wbo plugin install "{root}" -w <workspace>
+wbo plugin check -w <workspace>
+wbo metrics validate -w <workspace>
+wbo workflows validate -w <workspace>
+wbo validate -w <workspace>
+```
+
+Bump `version` in `plugin.yaml` whenever changing any file before reinstalling; installed `id@version` snapshots are immutable.
+"""
+
+    files = {
+        "plugin.yaml": yaml.safe_dump(manifest_payload, allow_unicode=True, sort_keys=False),
+        f"metrics/{plugin_id}-metrics.yaml": metrics_yaml,
+        f"skills/{skill_slug}/SKILL.md": skill_md,
+        f"workflows/{wf_filename}": workflow_yaml,
+        "templates/report-template.md": template_md,
+        ".gitignore": gitignore_txt,
+        "README.md": readme_md,
+    }
+    created = []
+    for rel, content in files.items():
+        target = safe_path(root, rel)
+        if not target.exists():
+            atomic_write_text(target, content)
+            created.append(rel)
+
+    parsed = parse_plugin_manifest(root)
+    allowed_prefixes = {"canonical", plugin_id} if layer == "baseline" else {plugin_id}
+    _, metric_errors = _load_metrics_from_dir(root / "metrics", f"plugin:{plugin_id}/metrics", allowed_prefixes=allowed_prefixes)
+    if metric_errors:
+        raise ValueError("Scaffolded plugin failed metric validation: " + "; ".join(metric_errors))
+
+    return {
+        "status": "initialized",
+        "plugin_dir": str(root),
+        "id": parsed["id"],
+        "name": parsed["name"],
+        "version": parsed["version"],
+        "layer": parsed["layer"],
+        "department": parsed["department"],
+        "created": created,
+    }
 
 
 def resolve_workflow_file(workspace: Path, workflow_ref: str) -> tuple[Path, str | None, str]:

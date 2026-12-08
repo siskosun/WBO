@@ -332,3 +332,41 @@ steps:
     archived_skill.write_text("tampered", encoding="utf-8")
     with pytest.raises(ValueError, match="Archived plugin asset changed"):
         show_run(ws, rid)
+
+
+def test_plugin_init_scaffolds_valid_department_and_baseline_plugins(tmp_path):
+    from pathlib import Path
+    from wbo.plugins import init_plugin
+
+    ws = tmp_path / "ws"
+    init_workspace(ws)
+    assert (ws / "skills" / "plugin-authoring" / "SKILL.md").is_file()
+    assert (ws / "templates" / "plugins" / "metrics.yaml").is_file()
+
+    # 1. Refuse scaffolding inside a WBO workspace or inside the WBO public repo
+    with pytest.raises(ValueError, match="outside any WBO workspace"):
+        init_plugin(ws / "nested-plugin", "lucky")
+    repo_root = Path(__file__).resolve().parents[1]
+    with pytest.raises(ValueError, match="outside the WBO source checkout"):
+        init_plugin(repo_root / "inside-checkout-plugin", "lucky")
+
+    # 2. Scaffold department plugin via CLI outside workspace and install zero-edit
+    lucky_dir = tmp_path / "wbo-plugin-lucky"
+    assert main(["plugin", "init", str(lucky_dir), "--id", "lucky", "--name", "Lucky Department", "--department", "lucky"]) == 0
+    assert (lucky_dir / "plugin.yaml").is_file()
+    assert (lucky_dir / ".gitignore").is_file()
+
+    # Refuse overwriting existing plugin.yaml
+    with pytest.raises(FileExistsError):
+        init_plugin(lucky_dir, "lucky")
+
+    # Scaffold baseline plugin as well
+    base_dir = tmp_path / "wbo-plugin-base"
+    assert main(["plugin", "init", str(base_dir), "--id", "wanba-base", "--layer", "baseline"]) == 0
+
+    assert main(["plugin", "install", str(base_dir), "-w", str(ws)]) == 0
+    assert main(["plugin", "install", str(lucky_dir), "-w", str(ws)]) == 0
+    assert main(["plugin", "check", "-w", str(ws)]) == 0
+    assert main(["metrics", "validate", "-w", str(ws)]) == 0
+    assert main(["workflows", "validate", "-w", str(ws)]) == 0
+    assert validate_workspace(ws)["ok"]

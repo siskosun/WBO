@@ -11,6 +11,7 @@ from .kc import run as run_kc,script_path,correct_workspace,lint_workspace
 from .manifest import scan_sources
 from .metrics import load_metrics_catalog
 from .plugins import (
+    init_plugin,
     install_plugin,
     iter_active_plugins,
     list_plugins,
@@ -64,6 +65,7 @@ def _parser():
     item=ws.add_parser("list");item.add_argument("-w","--workspace")
     item=ws.add_parser("validate");item.add_argument("-w","--workspace")
     plugin=commands.add_parser("plugin");pl=plugin.add_subparsers(dest="plugin_command",required=True)
+    item=pl.add_parser("init");item.add_argument("destination");item.add_argument("--id",dest="plugin_id",required=True);item.add_argument("--name");item.add_argument("--layer",choices=("department","baseline"),default="department");item.add_argument("--department")
     item=pl.add_parser("install");item.add_argument("source");item.add_argument("--no-activate",action="store_true");item.add_argument("-w","--workspace")
     item=pl.add_parser("list");item.add_argument("-w","--workspace")
     item=pl.add_parser("check");item.add_argument("-w","--workspace")
@@ -102,6 +104,8 @@ def main(argv=None):
     args=_parser().parse_args(argv)
     try:
         if args.command=="init":_emit(init_workspace(Path(args.path),args.name,obsidian=args.obsidian));return 0
+        if args.command=="plugin" and args.plugin_command=="init":
+            _emit(init_plugin(Path(args.destination),args.plugin_id,name=args.name,layer=args.layer,department=args.department));return 0
         if args.command=="skills" and args.skills_command=="targets":_emit(detect_skill_targets());return 0
         workspace=resolve_workspace(getattr(args,"workspace",None))
         if args.command=="status":
