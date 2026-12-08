@@ -8,6 +8,8 @@ def test_init_is_additive_and_installs_skills_and_examples(tmp_path):
     root=tmp_path/"workspace"
     result=init_workspace(root)
     assert (root/"wiki/index.md").is_file()
+    assert (root/"report-checks").is_dir()
+    assert (root/"report-checks/README.md").is_file()
     assert "material-ingest" in result["installed_skills"]
     assert "campaign-planning-workflow.yaml" in result["installed_workflows"]
     assert "resource-inventory-review.yaml" in result["installed_workflows"]

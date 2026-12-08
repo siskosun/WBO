@@ -3,7 +3,7 @@ name: report-numeric-validation
 description: Create and run deterministic numeric checks for reports against source data, formulas, filters, units and report text.
 metadata:
   version: "1.0.0"
-  min_wbo_version: "0.3.2"
+  min_wbo_version: "0.4.0"
 ---
 
 # Report Numeric Validation

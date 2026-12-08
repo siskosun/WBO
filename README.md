@@ -1,6 +1,6 @@
 # Wanba Business OS (WBO)
 
-WBO 0.3.1 is a local-first workspace for retaining work knowledge, reusable Agent Skills, and repeatable Workflows. It is designed for one-person use and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
+WBO 0.4.0 is a local-first workspace for retaining work knowledge, reusable Agent Skills, and repeatable Workflows. It is designed for one-person use and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
 
 ## Quick start
 
@@ -99,14 +99,15 @@ Use `wbo report validate report-checks/<name>.numeric.yaml` to compare report va
 - `workflows/`: ordered procedures, approvals, and outputs.
 - `templates/`: reusable document and workflow templates.
 - `outputs/`: generated work products.
+- `report-checks/`: version-controlled numeric validation manifests for decision-driving report figures.
 - `.wbo/`: local configuration, backups, and append-only workflow run events.
 - `manifests/`, `logs/`: local source inventory and ingestion receipts.
 
-WBO init installs six core Skills, three starter Skills, three example Workflows, and templates. It is additive and does not overwrite existing files. It adds ignore rules for local/private workspace data to the workspace .gitignore.
+WBO init installs seven core Skills, three starter Skills, three example Workflows, and templates. It is additive and does not overwrite existing files. It adds ignore rules for local/private workspace data to the workspace .gitignore.
 
 ## Included Skills
 
-Core: workspace-manager, material-ingest, knowledge-query, work-distill, asset-maintenance, workflow-runner.
+Core: workspace-manager, material-ingest, knowledge-query, work-distill, asset-maintenance, workflow-runner, report-numeric-validation.
 
 Starter examples: campaign-planning, test-case-generation, resource-management.
 

@@ -439,6 +439,8 @@ def _validate_check(check, blocks, sources):
     found = _find_report_value(blocks, check.get("target"))
     actual = _decimal(found["value"], f"Report value for check {check_id}")
     expected_unit = check.get("unit")
+    if expected_unit is None:
+        raise ValueError(f"Check {check_id!r} must define an explicit non-empty unit")
     if expected_unit is not None:
         if not isinstance(expected_unit, str) or not expected_unit.strip():
             raise ValueError(f"unit for check {check_id!r} must be a non-empty string")

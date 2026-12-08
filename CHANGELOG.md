@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- Add deterministic report numeric validation with source filters, aggregations, expected row counts, formulas, unit checks and report anchors; run manifests individually or through wbo validate.
 - Add opt-in Obsidian app configuration without rewriting knowledge frontmatter.
 - Add a Claude Code PreToolUse guard template for approval bypass commands and direct writes to protected WBO state.
 - Record workflow approval risk level and impact in the hash-chained event stream.
