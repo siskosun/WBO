@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from datetime import datetime,timezone
 from pathlib import Path
@@ -22,6 +23,10 @@ KC_PIN=KNOWLEDGE_COMPILER_COMMIT
 
 def _now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+def _extractor_id(suffix):
+    return "verbatim-v1" if suffix in {".md", ".txt"} else "kc-" + KC_PIN[:12]
+
 
 def _record(workspace,payload):
     path=safe_path(workspace,"manifests/ingest-history.jsonl")
@@ -62,10 +67,11 @@ def _store_original(workspace,original,source_id,digest,suffix):
     return target
 
 def _extract(workspace,material,display_name,source_id,digest,suffix,max_rows,timeout):
+    started=time.monotonic()
     raw_root=safe_path(workspace,f"raw/{source_id}/versions/{digest}")
     raw_root.mkdir(parents=True,exist_ok=True)
     options={"max_rows":max_rows}
-    extractor="verbatim-v1" if suffix in {".md",".txt"} else "kc-"+KC_PIN[:12]
+    extractor=_extractor_id(suffix)
     extraction_id=extractor+"-"+uuid.uuid4().hex[:12]
     target=safe_path(workspace,raw_root/extraction_id)
     runtime=safe_path(workspace,".wbo");runtime.mkdir(parents=True,exist_ok=True)
@@ -92,8 +98,12 @@ def _extract(workspace,material,display_name,source_id,digest,suffix,max_rows,ti
         if target.exists():raise FileExistsError("Extraction snapshot already exists")
         staged_raw.rename(target)
     hashes={(target/p).relative_to(workspace).as_posix():sha256_file(target/p) for p in extracted}
+    primary_path=target/primary
+    primary_text=primary_path.read_text(encoding="utf-8",errors="replace")
     return {"extractor":extractor,"extraction_id":extraction_id,"options":options,
-            "raw_path":(target/primary).relative_to(workspace).as_posix(),"raw_sha256":hashes,"extracted_at":_now()}
+            "raw_path":primary_path.relative_to(workspace).as_posix(),"raw_sha256":hashes,"extracted_at":_now(),
+            "stats":{"duration_ms":int((time.monotonic()-started)*1000),"file_count":len(extracted),
+                     "primary_chars":len(primary_text),"empty_warning":not bool(primary_text.strip())}}
 
 def ingest_source(workspace,source,force=False,max_rows=None,historical=False,timeout=300,version_of=None):
     workspace=Path(workspace).resolve();original=_original_path(workspace,source);suffix=original.suffix.lower()
@@ -113,14 +123,30 @@ def ingest_source(workspace,source,force=False,max_rows=None,historical=False,ti
             registry["sources"].append(record)
         version=find_version(record,digest)
         if version:
-            errors=verify_version(workspace,version)
-            if errors:raise ValueError("; ".join(errors))
+            try:
+                errors=verify_version(workspace,version)
+                if errors:raise ValueError("; ".join(errors))
+            except Exception as exc:
+                try:_record(workspace,{"at":_now(),"status":"failed","stage":"validation","source_id":source_id,
+                                       "source_sha256":digest,"error":str(exc)[:1000]})
+                except Exception:pass
+                raise
         material=safe_path(workspace,version["original_path"]) if version else _store_original(workspace,original,source_id,digest,suffix)
         material_suffix=material.suffix.lower()
-        matching=next((x for x in (version or {}).get("extractions",[]) if x.get("options")=={"max_rows":max_rows}),None)
+        expected_extractor=_extractor_id(material_suffix)
+        expected_options={"max_rows":max_rows}
+        matching=next((x for x in reversed((version or {}).get("extractions",[]))
+                       if x.get("extractor")==expected_extractor and x.get("options")==expected_options),None)
         if matching and not force:extraction=matching;status="unchanged"
         else:
-            extraction=_extract(workspace,material,material.name,source_id,digest,material_suffix,max_rows,timeout)
+            try:
+                extraction=_extract(workspace,material,material.name,source_id,digest,material_suffix,max_rows,timeout)
+            except Exception as exc:
+                try:_record(workspace,{"at":_now(),"status":"failed","stage":"extraction","source_id":source_id,
+                                       "source_sha256":digest,"extractor":expected_extractor,
+                                       "options":expected_options,"error":str(exc)[:1000]})
+                except Exception:pass
+                raise
             status="copied" if material_suffix in {".md",".txt"} else "extracted"
         is_new=version is None
         if is_new:
@@ -128,8 +154,12 @@ def ingest_source(workspace,source,force=False,max_rows=None,historical=False,ti
                      "created_at":_now(),"raw_path":extraction["raw_path"],"raw_paths":[],"raw_sha256":{},"extractions":[],"observed_paths":[]}
             record["versions"].append(version)
         if not matching or force:
+            had_full_extraction=any(x.get("options")=={"max_rows":None} for x in version["extractions"])
             version["extractions"].append(extraction);version["raw_sha256"].update(extraction["raw_sha256"])
             version["raw_paths"]=sorted(version["raw_sha256"])
+            # Prefer a full extraction; until one exists, point at the latest available sample.
+            if max_rows is None or not had_full_extraction:
+                version["raw_path"]=extraction["raw_path"]
         # Store workspace-relative paths only; external absolute paths may contain private data.
         try:observed=original.relative_to(workspace).as_posix()
         except ValueError:observed="external:"+original.name
@@ -144,7 +174,7 @@ def ingest_source(workspace,source,force=False,max_rows=None,historical=False,ti
     manifest=scan_sources(workspace,max(100,math.ceil(material.stat().st_size/(1024*1024))))
     receipt={"status":status,"source_id":source_id,"source_sha256":digest,"material_path":version["original_path"],
              "raw_paths":list(extraction["raw_sha256"]),"latest_version":record["latest_version"],
-             "historical_import":historical,"version_of":version_of,"possible_matches":matches,"manifest_summary":manifest["summary"],"extraction_id":extraction["extraction_id"]}
+             "historical_import":historical,"version_of":version_of,"possible_matches":matches,"manifest_summary":manifest["summary"],"extraction_id":extraction["extraction_id"],"extraction_stats":extraction.get("stats")}
     _record(workspace,{"at":_now(),**receipt})
     return receipt
 
