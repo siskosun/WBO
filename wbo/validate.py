@@ -197,6 +197,12 @@ def validate_workspace(workspace,check_secrets=False,deep=False):
                 if current in seen:
                     errors.append({'path':relative,'message':'claim {} creates a supersedes cycle'.format(ident)});break
                 seen.add(current);current=chain[current]
+    from .plugins import validate_active_plugin_set
+    plugin_state=validate_active_plugin_set(workspace)
+    for message in plugin_state["errors"]:
+        errors.append({"path":"manifests/plugins-lock.json","message":message})
+    for message in plugin_state["warnings"]:
+        warnings.append({"path":"manifests/plugins-lock.json","message":message})
     from .metrics import load_metrics_catalog
     metrics_state=load_metrics_catalog(workspace)
     for message in metrics_state["errors"]:

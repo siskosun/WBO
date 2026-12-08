@@ -10,6 +10,15 @@ from .notes import create_note
 from .kc import run as run_kc,script_path,correct_workspace,lint_workspace
 from .manifest import scan_sources
 from .metrics import load_metrics_catalog
+from .plugins import (
+    install_plugin,
+    iter_active_plugins,
+    list_plugins,
+    pin_plugin_version,
+    resolve_workflow_file,
+    set_plugin_enabled,
+    validate_active_plugin_set,
+)
 from .runs import approve_step,finish_run,list_runs,record_step,start_run,show_run,anchor_runs
 from .search import search_workspace
 from .validate import validate_workspace
@@ -54,6 +63,13 @@ def _parser():
     workflows=commands.add_parser("workflows");ws=workflows.add_subparsers(dest="workflows_command",required=True)
     item=ws.add_parser("list");item.add_argument("-w","--workspace")
     item=ws.add_parser("validate");item.add_argument("-w","--workspace")
+    plugin=commands.add_parser("plugin");pl=plugin.add_subparsers(dest="plugin_command",required=True)
+    item=pl.add_parser("install");item.add_argument("source");item.add_argument("--no-activate",action="store_true");item.add_argument("-w","--workspace")
+    item=pl.add_parser("list");item.add_argument("-w","--workspace")
+    item=pl.add_parser("check");item.add_argument("-w","--workspace")
+    item=pl.add_parser("enable");item.add_argument("plugin_id");item.add_argument("-w","--workspace")
+    item=pl.add_parser("disable");item.add_argument("plugin_id");item.add_argument("-w","--workspace")
+    item=pl.add_parser("pin");item.add_argument("plugin_id");item.add_argument("--version",dest="plugin_version",required=True);item.add_argument("-w","--workspace")
     runs=commands.add_parser("run");rs=runs.add_subparsers(dest="run_command",required=True)
     item=rs.add_parser("start");item.add_argument("workflow");item.add_argument("-w","--workspace");item.add_argument("-i","--input",action="append",default=[],metavar="KEY=VALUE");item.add_argument("--input-ref",action="append",default=[])
     item=rs.add_parser("step");item.add_argument("run_id");item.add_argument("step_id");item.add_argument("--status",required=True,choices=("started","completed","failed","skipped"));item.add_argument("-w","--workspace");item.add_argument("--summary",default="");item.add_argument("--output-ref",default="")
@@ -93,7 +109,7 @@ def main(argv=None):
             summary=json.loads(manifest.read_text(encoding="utf-8")).get("summary") if manifest.exists() else None
             skill_state=_compare_skills(builtin_skills(),workspace/"skills")
             drift_warnings=[{"path":"skills/"+x["name"],"message":"Built-in Skill differs from this package; run wbo skills check/update and wbo skills export --sync"} for x in skill_state["skills"] if x["status"] in {"modified","missing"}]
-            _emit({"warnings":drift_warnings,"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file()),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file()),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":len(list((workspace/"workflows").glob("*.yaml")))+len(list((workspace/"workflows").glob("*.yml"))),"source_manifest":summary,"source_registry":{"sources":len(load_registry(workspace)["sources"]),"versions":sum(len(s["versions"]) for s in load_registry(workspace)["sources"])},"source_reviews":list_reviews(workspace)["summary"]});return 0
+            _emit({"warnings":drift_warnings,"workspace":str(workspace),"raw_files":sum(1 for p in (workspace/"raw").rglob("*") if p.is_file()),"wiki_notes":sum(1 for p in (workspace/"wiki").rglob("*.md") if p.is_file()),"skills":len(list((workspace/"skills").glob("*/SKILL.md"))),"workflows":len(list((workspace/"workflows").glob("*.yaml")))+len(list((workspace/"workflows").glob("*.yml"))),"plugins":list_plugins(workspace),"source_manifest":summary,"source_registry":{"sources":len(load_registry(workspace)["sources"]),"versions":sum(len(s["versions"]) for s in load_registry(workspace)["sources"])},"source_reviews":list_reviews(workspace)["summary"]});return 0
         if args.command=="scan":
             if args.max_file_mb<1:raise ValueError("--max-file-mb must be positive")
             _emit(scan_sources(workspace,args.max_file_mb,args.deep));return 0
@@ -134,7 +150,13 @@ def main(argv=None):
             result=validate_workspace(workspace,args.check_secrets,args.deep);_emit(result);return 0 if result["ok"] else 1
         if args.command=="skills":
             if args.skills_command=="list":
-                _emit([{"name":p.parent.name,"path":p.parent.relative_to(workspace).as_posix()} for p in sorted((workspace/"skills").glob("*/SKILL.md"))]);return 0
+                items=[{"name":p.parent.name,"path":p.parent.relative_to(workspace).as_posix(),"plugin":None} for p in sorted((workspace/"skills").glob("*/SKILL.md"))]
+                for pid,aver,snap,manifest,_ in iter_active_plugins(workspace):
+                    sdir=snap/manifest["exports"]["skills_dir"]
+                    if sdir.exists():
+                        for p in sorted(sdir.glob("*/SKILL.md")):
+                            items.append({"name":f"{pid}:{p.parent.name}","path":f"plugin:{pid}/{p.parent.relative_to(snap).as_posix()}","plugin":f"{pid}@{aver}"})
+                _emit(items);return 0
             if args.skills_command=="check":
                 _emit(_compare_skills(builtin_skills(),workspace/"skills"));return 0
             if args.skills_command=="update":
@@ -148,6 +170,19 @@ def main(argv=None):
             items=list_workflows(workspace)
             if args.workflows_command=="list":_emit(items);return 0
             _emit({"ok":all(item["ok"] for item in items),"items":items});return 0 if all(item["ok"] for item in items) else 1
+        if args.command=="plugin":
+            if args.plugin_command=="install":
+                _emit(install_plugin(workspace,args.source,activate=not args.no_activate));return 0
+            if args.plugin_command=="list":
+                _emit(list_plugins(workspace));return 0
+            if args.plugin_command=="check":
+                state=validate_active_plugin_set(workspace);_emit(state);return 0 if state["ok"] else 1
+            if args.plugin_command=="enable":
+                _emit(set_plugin_enabled(workspace,args.plugin_id,True));return 0
+            if args.plugin_command=="disable":
+                _emit(set_plugin_enabled(workspace,args.plugin_id,False));return 0
+            if args.plugin_command=="pin":
+                _emit(pin_plugin_version(workspace,args.plugin_id,args.plugin_version));return 0
         if args.command=="run":
             if args.run_command=="start":
                 inputs={}
@@ -156,8 +191,8 @@ def main(argv=None):
                     if not sep or not key or key in inputs:raise ValueError("Inputs must use unique KEY=VALUE syntax")
                     inputs[key]=raw
                 if args.input_ref:
-                    from .util import safe_path
-                    definitions=load_workflow(safe_path(workspace/"workflows",args.workflow)).get("inputs",[])
+                    wf_file,_,_=resolve_workflow_file(workspace,args.workflow)
+                    definitions=load_workflow(wf_file).get("inputs",[])
                     path_inputs=[x["id"] for x in definitions if x.get("type")=="path"]
                     if len(args.input_ref)!=1 or len(path_inputs)!=1 or path_inputs[0] in inputs:raise ValueError("Use -i KEY=VALUE for declared inputs")
                     inputs[path_inputs[0]]=args.input_ref[0]

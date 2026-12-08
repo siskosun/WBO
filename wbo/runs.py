@@ -4,7 +4,9 @@ import hashlib,json,math,os,re,shutil,sys,uuid
 from datetime import datetime,timezone
 from functools import wraps
 import yaml
-from .util import atomic_write_text,file_lock,safe_path,sha256_file
+from .util import atomic_write_text,file_lock,safe_path,sha256_file,write_json
+from .metrics import load_metrics_catalog
+from .plugins import lock_path,resolve_skill_dir,resolve_workflow_file,validate_active_plugin_set
 from .report_numeric import validate_report_manifest
 from .workflow import declared_numeric_manifest,load_workflow,validate_workflow
 
@@ -62,6 +64,9 @@ def _load_snapshot(workspace,start):
     for relative,expected in start.get("script_sha256",{}).items():
         script=safe_path(workspace,relative)
         if not script.is_file() or sha256_file(script)!=expected:raise ValueError(f"Workflow script changed: {relative}")
+    for relative,expected in start.get("plugin_asset_sha256",{}).items():
+        asset=safe_path(workspace,relative)
+        if not asset.is_file() or sha256_file(asset)!=expected:raise ValueError(f"Archived plugin asset changed: {relative}")
     return data
 def _latest(events):
     return {e["step_id"]:e for e in events if e.get("event")=="step"}
@@ -101,10 +106,11 @@ def _typed_value(value,kind):
 
 @_locked
 def start_run(workspace,workflow_ref,inputs=None):
-    root=safe_path(workspace,"workflows")
-    candidate=safe_path(root,workflow_ref)
-    if not candidate.is_file():raise ValueError("Workflow must be an existing file under workflows/.")
-    data=load_workflow(candidate);errors=validate_workflow(data,workspace)
+    plugin_state=validate_active_plugin_set(workspace)
+    if not plugin_state["ok"]:
+        raise ValueError("Active plugin set is invalid: "+"; ".join(plugin_state["errors"]))
+    candidate,wf_plugin_id,wf_display_ref=resolve_workflow_file(workspace,workflow_ref)
+    data=load_workflow(candidate);errors=validate_workflow(data,workspace,plugin_id=wf_plugin_id)
     if errors:raise ValueError("Invalid workflow: "+"; ".join(errors))
     definitions={x["id"]:x for x in data.get("inputs",[])}
     supplied=inputs or {}
@@ -112,7 +118,7 @@ def start_run(workspace,workflow_ref,inputs=None):
     if set(supplied)-set(definitions):raise ValueError("Unknown workflow input(s): "+", ".join(sorted(set(supplied)-set(definitions))))
     rid=uuid.uuid4().hex;run_dir=safe_path(workspace,f".wbo/runs/{rid}")
     run_dir.mkdir(parents=True,exist_ok=False)
-    resolved={};hashes={};snapshots={};source_paths={};scripts={};outputs={};numeric_manifests={}
+    resolved={};hashes={};snapshots={};source_paths={};scripts={};outputs={};numeric_manifests={};plugin_assets={}
     try:
         for name,item in definitions.items():
             if name not in supplied and "default" not in item:
@@ -146,8 +152,30 @@ def start_run(workspace,workflow_ref,inputs=None):
                     numeric_manifests[step["id"]]=mpath
             if step["type"]=="local_script":
                 path=safe_path(workspace,step["path"].replace("\\","/"));scripts[path.relative_to(workspace).as_posix()]=sha256_file(path)
+            if step["type"]=="skill":
+                sdir,spid=resolve_skill_dir(workspace,step["name"],default_plugin=wf_plugin_id)
+                if spid is not None:
+                    archived_skill=run_dir/"plugin-assets"/spid/"skills"/sdir.name
+                    if not archived_skill.exists():
+                        archived_skill.parent.mkdir(parents=True,exist_ok=True)
+                        shutil.copytree(sdir,archived_skill)
+                    for item_file in sorted(archived_skill.rglob("*")):
+                        if item_file.is_file():
+                            plugin_assets[item_file.relative_to(workspace).as_posix()]=sha256_file(item_file)
+        plugins_lock_sha=None
+        lpath=lock_path(workspace)
+        if lpath.is_file():
+            lock_snap=run_dir/"plugins-lock.json"
+            shutil.copy2(lpath,lock_snap)
+            plugins_lock_sha=sha256_file(lock_snap)
+            plugin_assets[lock_snap.relative_to(workspace).as_posix()]=plugins_lock_sha
+        metrics_catalog=load_metrics_catalog(workspace)
+        if metrics_catalog["metrics"]:
+            metrics_snap=run_dir/"metrics-catalog.json"
+            write_json(metrics_snap,metrics_catalog["metrics"])
+            plugin_assets[metrics_snap.relative_to(workspace).as_posix()]=sha256_file(metrics_snap)
         snapshot=run_dir/"workflow.yaml";atomic_write_text(snapshot,yaml.safe_dump(data,allow_unicode=True,sort_keys=False))
-        event={"at":_now(),"event":"run_started","run_id":rid,"workflow_id":data["id"],"workflow_version":str(data["version"]),"workflow_path":candidate.relative_to(workspace).as_posix(),"snapshot_path":snapshot.relative_to(workspace).as_posix(),"workflow_sha256":sha256_file(snapshot),"inputs":resolved,"input_source_paths":source_paths,"input_snapshots":snapshots,"input_sha256":hashes,"script_sha256":scripts,"resolved_outputs":outputs,"resolved_numeric_manifests":numeric_manifests}
+        event={"at":_now(),"event":"run_started","run_id":rid,"workflow_id":data["id"],"workflow_version":str(data["version"]),"workflow_path":wf_display_ref,"workflow_plugin":wf_plugin_id,"snapshot_path":snapshot.relative_to(workspace).as_posix(),"workflow_sha256":sha256_file(snapshot),"inputs":resolved,"input_source_paths":source_paths,"input_snapshots":snapshots,"input_sha256":hashes,"script_sha256":scripts,"resolved_outputs":outputs,"resolved_numeric_manifests":numeric_manifests,"active_plugins":plugin_state["active_plugins"],"plugins_lock_sha256":plugins_lock_sha,"plugin_asset_sha256":plugin_assets}
         return _append(workspace,event)
     except Exception:
         shutil.rmtree(run_dir,ignore_errors=True);raise

@@ -20,5 +20,11 @@ def test_blocks_protected_writes_and_allows_unrelated_actions():
     assert protected.returncode==2
     registry=_run({"tool_name":"Write","tool_input":{"file_path":"manifests/source-registry.json"}})
     assert registry.returncode==2
+    plugin_lock=_run({"tool_name":"Write","tool_input":{"file_path":"manifests/plugins-lock.json"}})
+    assert plugin_lock.returncode==2
+    plugin_policy=_run({"tool_name":"Edit","tool_input":{"file_path":"manifests/workspace-policy.yaml"}})
+    assert plugin_policy.returncode==2
+    plugin_snap=_run({"tool_name":"Write","tool_input":{"file_path":".wbo/plugins/ads/1.0.0/plugin.yaml"}})
+    assert plugin_snap.returncode==2
     safe=_run({"tool_name":"Bash","tool_input":{"command":"wbo status"}})
     assert safe.returncode==0

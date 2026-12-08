@@ -6,7 +6,9 @@ from .util import safe_path
 ALLOWED={"skill","agent_task","user_approval","local_script","tool_call","output"}
 INPUT_TYPES={"text","path","number","boolean","json","secret"}
 IDENTIFIER=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,100}$")
+SKILL_REF=re.compile(r"^(?:[a-z][a-z0-9-]{1,31}:)?[A-Za-z0-9][A-Za-z0-9_-]{0,100}$")
 PLACEHOLDERS={"{{run_id}}","{{run_id_short}}","{{date}}"}
+REPORT_OUTPUT_SUFFIXES=(".md",".markdown",".txt",".docx",".pptx",".pdf",".xlsx")
 
 def declared_numeric_manifest(step:dict):
     manifest=step.get("numeric_manifest")
@@ -24,8 +26,15 @@ def load_workflow(path:Path):
     if not isinstance(data,dict):raise ValueError("Workflow must be a YAML mapping")
     return data
 
-def validate_workflow(data,workspace=None):
+def validate_workflow(data,workspace=None,*,plugin_id=None):
     errors=[]
+    require_numeric_policy=False
+    if workspace is not None:
+        try:
+            from .plugins import load_workspace_policy
+            require_numeric_policy=bool(load_workspace_policy(workspace).get("require_numeric_checks_for_outputs",False))
+        except Exception:
+            require_numeric_policy=False
     for key in ("id","name","version","description"):
         if not str(data.get(key,"")).strip():errors.append(f"Missing required field: {key}")
     inputs=data.get("inputs",[])
@@ -58,10 +67,11 @@ def validate_workflow(data,workspace=None):
             if not isinstance(step.get(field),str) or not step[field].strip():errors.append(f"Step {i} {kind} requires {field}")
         if kind=="skill" and isinstance(step.get("name"),str):
             name=step["name"]
-            if not IDENTIFIER.fullmatch(name):errors.append(f"Step {i} references missing or out-of-workspace Skill: {name}")
+            if not SKILL_REF.fullmatch(name):errors.append(f"Step {i} references missing or out-of-workspace Skill: {name}")
             elif workspace is not None:
                 try:
-                    if not safe_path(workspace,"skills/"+name+"/SKILL.md").is_file():raise ValueError("Skill missing")
+                    from .plugins import resolve_skill_dir
+                    resolve_skill_dir(workspace,name,default_plugin=plugin_id)
                 except ValueError as exc:errors.append(f"Step {i} references missing or out-of-workspace Skill: {name}: {exc}")
         if kind=="local_script":
             path=step.get("path")
@@ -92,6 +102,9 @@ def validate_workflow(data,workspace=None):
                     try:safe_path(workspace,check)
                     except ValueError as exc:errors.append(f"Step {i} invalid output: {exc}")
             manifest=declared_numeric_manifest(step)
+            if manifest is None and require_numeric_policy and isinstance(step.get("path"),str):
+                if step["path"].lower().endswith(REPORT_OUTPUT_SUFFIXES):
+                    errors.append(f"Step {i} output requires numeric_manifest or require_numeric_check under workspace policy")
             if manifest is not None:
                 if any(p not in PLACEHOLDERS for p in re.findall(r"{{[^{}]+}}",manifest)):
                     errors.append(f"Step {i} output numeric_manifest has unsupported placeholder")
@@ -112,10 +125,25 @@ def validate_workflow(data,workspace=None):
 def list_workflows(workspace):
     result=[];root=workspace/"workflows"
     if root.is_symlink():return [{"id":"INVALID","name":"Unsafe workflow directory","path":"workflows","ok":False,"errors":["Workflow directory must not be a symbolic link"]}]
-    for path in sorted(list(root.rglob("*.yaml"))+list(root.rglob("*.yml"))):
-        try:
-            safe_path(workspace,path)
-            data=load_workflow(path);errors=validate_workflow(data,workspace)
-            result.append({"id":str(data.get("id","")),"name":str(data.get("name",path.stem)),"path":path.relative_to(workspace).as_posix(),"ok":not errors,"errors":errors})
-        except Exception as exc:result.append({"id":"INVALID","name":str(exc),"path":path.relative_to(workspace).as_posix(),"ok":False,"errors":[f"Workflow parse error: {exc}"]})
+    if root.exists():
+        for path in sorted(list(root.rglob("*.yaml"))+list(root.rglob("*.yml"))):
+            try:
+                safe_path(workspace,path)
+                data=load_workflow(path);errors=validate_workflow(data,workspace)
+                result.append({"id":str(data.get("id","")),"name":str(data.get("name",path.stem)),"path":path.relative_to(workspace).as_posix(),"plugin":None,"ok":not errors,"errors":errors})
+            except Exception as exc:result.append({"id":"INVALID","name":str(exc),"path":path.relative_to(workspace).as_posix(),"plugin":None,"ok":False,"errors":[f"Workflow parse error: {exc}"]})
+    try:
+        from .plugins import iter_active_plugins
+        for pid,aver,snap,manifest,_ in iter_active_plugins(workspace):
+            wf_dir=safe_path(snap,manifest["exports"]["workflows_dir"])
+            if not wf_dir.exists():continue
+            for path in sorted(list(wf_dir.rglob("*.yaml"))+list(wf_dir.rglob("*.yml"))):
+                rel=f"{pid}:{path.relative_to(wf_dir).as_posix()}"
+                try:
+                    safe_path(snap,path)
+                    data=load_workflow(path);errors=validate_workflow(data,workspace,plugin_id=pid)
+                    result.append({"id":str(data.get("id","")),"name":str(data.get("name",path.stem)),"path":rel,"plugin":f"{pid}@{aver}","ok":not errors,"errors":errors})
+                except Exception as exc:result.append({"id":"INVALID","name":str(exc),"path":rel,"plugin":f"{pid}@{aver}","ok":False,"errors":[f"Workflow parse error: {exc}"]})
+    except Exception as exc:
+        result.append({"id":"INVALID","name":str(exc),"path":"manifests/plugins-lock.json","plugin":None,"ok":False,"errors":[str(exc)]})
     return result

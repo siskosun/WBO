@@ -70,14 +70,34 @@ def search_workspace(workspace,query,top_k=10,scope="all"):
                 text=path.read_text(encoding="utf-8",errors="replace")
                 body=_body(text) if path.suffix.lower()==".md" else text
                 counts,title=_weighted_terms(path,text,body)
-                if counts:docs.append((path,text,body,counts,title))
+                if counts:
+                    rel=path.relative_to(workspace).as_posix()
+                    docs.append((path,rel,rel.split("/",1)[0],None,text,body,counts,title))
+    plugin_scope_map={"skills":"skills_dir","workflows":"workflows_dir","templates":"templates_dir"}
+    try:
+        from .plugins import iter_active_plugins
+        for pid,aver,snap,manifest,_ in iter_active_plugins(workspace):
+            for folder_name,export_key in plugin_scope_map.items():
+                if scope not in ("all",folder_name):continue
+                proot=snap/manifest["exports"][export_key]
+                if not proot.exists() or proot.is_symlink():continue
+                for path in list(proot.rglob("*.md"))+list(proot.rglob("*.yaml"))+list(proot.rglob("*.yml")):
+                    if path.is_file() and not path.is_symlink():
+                        text=path.read_text(encoding="utf-8",errors="replace")
+                        body=_body(text) if path.suffix.lower()==".md" else text
+                        counts,title=_weighted_terms(path,text,body)
+                        if counts:
+                            rel=f"plugin:{pid}/{path.relative_to(snap).as_posix()}"
+                            docs.append((path,rel,"plugin",f"{pid}@{aver}",text,body,counts,title))
+    except Exception:
+        pass
     q=list(dict.fromkeys(tokenize(query)))
     if not docs or not q:return []
-    n=len(docs);avg=sum(sum(d[3].values()) for d in docs)/n;df=Counter();freq=[]
-    for _,_,_,counts,_ in docs:
+    n=len(docs);avg=sum(sum(d[6].values()) for d in docs)/n;df=Counter();freq=[]
+    for _,_,_,_,_,_,counts,_ in docs:
         freq.append(counts);df.update(counts.keys())
     results=[]
-    for (path,text,body,document_counts,title),counts in zip(docs,freq):
+    for (path,relative,plane,plugin_tag,text,body,document_counts,title),counts in zip(docs,freq):
         score=0.0
         document_length=sum(counts.values())
         for term in q:
@@ -89,8 +109,6 @@ def search_workspace(workspace,query,top_k=10,scope="all"):
         if score:
             lines=[line.strip() for line in body.splitlines() if line.strip() and not line.startswith("---")]
             snippet=next((line[:220] for line in lines if set(tokenize(line))&set(q)),lines[0][:220] if lines else "")
-            relative=path.relative_to(workspace).as_posix()
-            plane=relative.split("/",1)[0]
             if plane=="raw":
                 match=raw_versions.get(relative)
                 if match:
@@ -101,6 +119,8 @@ def search_workspace(workspace,query,top_k=10,scope="all"):
                 status="invalid" if relative in invalid else "pending" if relative in pending else "historical" if relative in historical else "legacy" if relative in legacy else "current" if plane=="wiki" else "not_applicable"
             if status in {"pending","historical","legacy","invalid"}:score*=0.25
             if status=="superseded":score*=0.1
-            results.append({"path":relative,"title":title,"score":round(score,5),"snippet":snippet,
-                            "source_plane":plane,"source_review_status":status,"untrusted_source":plane=="raw"})
+            entry={"path":relative,"title":title,"score":round(score,5),"snippet":snippet,
+                   "source_plane":plane,"source_review_status":status,"untrusted_source":plane=="raw"}
+            if plugin_tag:entry["plugin"]=plugin_tag
+            results.append(entry)
     return sorted(results,key=lambda item:(-item["score"],item["path"]))[:max(1,top_k)]
