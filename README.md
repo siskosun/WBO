@@ -4,7 +4,7 @@ WBO 0.5.1 is a local-first workspace for retaining work knowledge, reusable Agen
 
 ## Quick start
 
-[中文使用说明](docs/usage-zh-CN.md) covers installation, Agent workflows, and department plugins.
+[中文 Agent 使用说明](docs/usage-zh-CN.md) gives copyable prompts for setup, source extraction, reports, and department plugins.
 
 Requirements: Python 3.10+ and Git.
 
