@@ -18,6 +18,7 @@ def main(wheel_directory):
     required = [
         "wbo/upstream.json",
         "wbo/_resources/skills/material-ingest/SKILL.md",
+        "wbo/_resources/skills/material-ingest/scripts/register_feishu.py",
         "wbo/_resources/skills/report-numeric-validation/SKILL.md",
         "wbo/_resources/skills/plugin-authoring/SKILL.md",
         "wbo/_resources/templates/AGENTS.md",
@@ -66,6 +67,9 @@ def main(wheel_directory):
         subprocess.run([sys.executable, "-m", "wbo", "init", str(workspace)], cwd=root, env=env, check=True)
         assert (workspace / "AGENTS.md").is_file()
         assert (workspace / "skills" / "material-ingest" / "SKILL.md").is_file()
+        feishu_helper = workspace / "skills" / "material-ingest" / "scripts" / "register_feishu.py"
+        assert feishu_helper.is_file()
+        subprocess.run([sys.executable, str(feishu_helper), "--help"], cwd=root, env=env, check=True)
         assert (workspace / "skills" / "report-numeric-validation" / "SKILL.md").is_file()
         assert (workspace / "skills" / "plugin-authoring" / "SKILL.md").is_file()
         assert (workspace / "templates" / "plugins" / "plugin.yaml").is_file()

@@ -33,6 +33,8 @@ When the user shares this repository link and asks to use or install WBO, follow
 4. **Discover and export Skills.** Run `wbo skills targets` and `wbo skills export --auto --sync` for a preview. Review destination and diff; select one target with WBO_SKILLS_DIR if multiple are found. Apply using `wbo skills export --auto --sync --apply`. An explicit destination is also supported. Some clients require reload or manual instruction loading; AGENTS.md is persistent context, not restoration of chat history.
 5. **Verify and begin work.** Run `wbo status`, `wbo review list`, `wbo validate`, and `wbo workflows validate`. Use existing source-linked knowledge, Skills and Workflows before creating duplicates. Report actual results.
 
+For an explicit Feishu document registration request, give the Agent the workspace and the Docx or document Wiki link. The [material-ingest Skill](skills/material-ingest/SKILL.md) reads it with the authorized Feishu CLI and registers a local snapshot with a versioned receipt.
+
 ### Workflow commands
 
 ```text
