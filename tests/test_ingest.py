@@ -77,3 +77,31 @@ def test_ingest_receipt_includes_extraction_stats(tmp_path):
     assert receipt["extraction_stats"]["file_count"]==1
     assert receipt["extraction_stats"]["primary_chars"]==11
     assert receipt["extraction_stats"]["duration_ms"]>=0
+
+def test_kc_pin_change_invalidates_cached_extraction_and_moves_pointer(tmp_path,monkeypatch):
+    import json
+    import wbo.ingest as ingest
+    workspace=tmp_path/"workspace";init_workspace(workspace)
+    source=tmp_path/"table.csv";source.write_text("name,value\nalpha,1\n",encoding="utf-8")
+    calls=[]
+    def fake_extract(workspace,material,display_name,source_id,digest,suffix,max_rows,timeout):
+        index=len(calls);calls.append(index)
+        target=workspace/"raw"/source_id/digest/("fake-"+str(index))
+        target.mkdir(parents=True)
+        primary=target/"table.md";primary.write_text("snapshot "+str(index),encoding="utf-8")
+        relative=primary.relative_to(workspace).as_posix()
+        return {"extractor":ingest._extractor_id(suffix),"extraction_id":"fake-"+str(index),
+                "options":{"max_rows":max_rows},"raw_path":relative,
+                "raw_sha256":{relative:ingest.sha256_file(primary)},"extracted_at":"2026-12-08T00:00:00+00:00",
+                "stats":{"duration_ms":0,"file_count":1,"primary_chars":10,"empty_warning":False}}
+    monkeypatch.setattr(ingest,"_extract",fake_extract)
+    first=ingest.ingest_source(workspace,source)
+    first_path=first["raw_paths"][0]
+    monkeypatch.setattr(ingest,"KC_PIN","f"*40)
+    ingest.ingest_source(workspace,source)
+    registry=json.loads((workspace/"manifests/source-registry.json").read_text(encoding="utf-8"))
+    version=registry["sources"][0]["versions"][0]
+    assert len(calls)==2
+    assert version["raw_path"]!=first_path
+    assert version["raw_path"] in version["raw_sha256"]
+    assert version["extractions"][-1]["extractor"]=="kc-ffffffffffff"
