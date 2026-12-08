@@ -19,11 +19,13 @@ def main(wheel_directory):
         "wbo/upstream.json",
         "wbo/_resources/skills/material-ingest/SKILL.md",
         "wbo/_resources/skills/report-numeric-validation/SKILL.md",
+        "wbo/_resources/skills/plugin-authoring/SKILL.md",
         "wbo/_resources/templates/AGENTS.md",
         "wbo/_resources/templates/agent-permissions.md",
         "wbo/_resources/templates/report-numeric-check.yaml",
         "wbo/_resources/templates/workspace-policy.yaml",
         "wbo/_resources/templates/plugins/plugin.yaml",
+        "wbo/_resources/templates/plugins/metrics.yaml",
         "wbo/_resources/templates/obsidian/app.json",
         "wbo/_resources/templates/hooks/claude_pre_tool_use.py",
         "wbo/_resources/examples/campaign-planning-workflow.yaml",
@@ -65,9 +67,17 @@ def main(wheel_directory):
         assert (workspace / "AGENTS.md").is_file()
         assert (workspace / "skills" / "material-ingest" / "SKILL.md").is_file()
         assert (workspace / "skills" / "report-numeric-validation" / "SKILL.md").is_file()
+        assert (workspace / "skills" / "plugin-authoring" / "SKILL.md").is_file()
         assert (workspace / "templates" / "plugins" / "plugin.yaml").is_file()
+        assert (workspace / "templates" / "plugins" / "metrics.yaml").is_file()
         assert (workspace / "templates" / "workspace-policy.yaml").is_file()
         assert (workspace / "workflows" / "campaign-planning-workflow.yaml").is_file()
+
+        # Verify zero-edit wbo plugin init scaffolding -> install -> workflow/metric validation
+        scaffolded = root / "lucky-plugin"
+        subprocess.run([sys.executable, "-m", "wbo", "plugin", "init", str(scaffolded), "--id", "lucky"], cwd=root, env=env, check=True)
+        subprocess.run([sys.executable, "-m", "wbo", "plugin", "install", str(scaffolded), "-w", str(workspace)], cwd=root, env=env, check=True)
+        subprocess.run([sys.executable, "-m", "wbo", "workflows", "validate", "-w", str(workspace)], cwd=root, env=env, check=True)
 
         # Verify declarative plugin installation and authoritative metric contract from offline wheel
         plugin_src = root / "ads-plugin"

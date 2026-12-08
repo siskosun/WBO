@@ -1,6 +1,6 @@
 # Wanba Business OS (WBO)
 
-WBO 0.5.0 is a local-first workspace for retaining work knowledge, reusable Agent Skills, repeatable Workflows, authoritative business metrics, and declarative department plugins. It is designed for local workspaces and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
+WBO 0.5.1 is a local-first workspace for retaining work knowledge, reusable Agent Skills, repeatable Workflows, authoritative business metrics, and declarative department plugins. It is designed for local workspaces and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
 
 ## Quick start
 
@@ -79,6 +79,7 @@ wbo report validate report-checks/<name>.numeric.yaml [--require-pinned] -w <wor
 wbo metrics list -w <workspace>
 wbo metrics show <metric_id> -w <workspace>
 wbo metrics validate -w <workspace>
+wbo plugin init <plugin-directory> --id <plugin_id> [--layer department]
 wbo plugin install <plugin-directory> -w <workspace>
 wbo plugin list -w <workspace>
 wbo plugin check -w <workspace>
@@ -101,7 +102,7 @@ Use `wbo report validate report-checks/<name>.numeric.yaml` to compare report va
 
 ## Declarative plugins and workspace policy
 
-Install read-only versioned baseline (`layer: baseline`) or department (`layer: department`) plugins from independent repositories with `wbo plugin install <path>`. Snapshots are archived under `.wbo/plugins/<id>/<version>/` and locked with Merkle tree hashes in `manifests/plugins-lock.json`. An optional `manifests/workspace-policy.yaml` defines mandatory baseline plugins, allowed version ranges and mandatory numeric report checks. Declarative plugins export namespaced metrics, Skills (`<plugin_id>:<skill>`), Workflows (`<plugin_id>:<workflow.yaml>`) and templates without executing arbitrary plugin code inside WBO; external authorized CLIs remain independent and are checked only for presence via `requires_tools`.
+Scaffold a new plugin repository with `wbo plugin init <path> --id <dept_id>` (guided by the built-in `plugin-authoring` Skill) and install read-only versioned baseline (`layer: baseline`) or department (`layer: department`) plugins from independent repositories with `wbo plugin install <path>`. Snapshots are archived under `.wbo/plugins/<id>/<version>/` and locked with Merkle tree hashes in `manifests/plugins-lock.json`. An optional `manifests/workspace-policy.yaml` defines mandatory baseline plugins, allowed version ranges and mandatory numeric report checks. Declarative plugins export namespaced metrics, Skills (`<plugin_id>:<skill>`), Workflows (`<plugin_id>:<workflow.yaml>`) and templates without executing arbitrary plugin code inside WBO; external authorized CLIs remain independent and are checked only for presence via `requires_tools`.
 
 ## Workspace layout
 
@@ -116,11 +117,11 @@ Install read-only versioned baseline (`layer: baseline`) or department (`layer: 
 - `.wbo/`: local configuration, backups, and append-only workflow run events.
 - `manifests/`, `logs/`: local source inventory and ingestion receipts.
 
-WBO init installs seven core Skills, three starter Skills, three example Workflows, and templates. It is additive and does not overwrite existing files. It adds ignore rules for local/private workspace data to the workspace .gitignore.
+WBO init installs eight core Skills, three starter Skills, three example Workflows, and templates. It is additive and does not overwrite existing files. It adds ignore rules for local/private workspace data to the workspace .gitignore.
 
 ## Included Skills
 
-Core: workspace-manager, material-ingest, knowledge-query, work-distill, asset-maintenance, workflow-runner, report-numeric-validation.
+Core: workspace-manager, material-ingest, knowledge-query, work-distill, asset-maintenance, workflow-runner, report-numeric-validation, plugin-authoring.
 
 Starter examples: campaign-planning, test-case-generation, resource-management.
 

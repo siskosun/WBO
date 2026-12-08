@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1
+
+- Add `wbo plugin init <destination> --id <plugin_id>` to scaffold ready-to-validate declarative department and baseline plugin repositories outside workspaces and the public checkout.
+- Add the built-in `plugin-authoring` core Skill and `templates/plugins/metrics.yaml` reference template to guide autonomous Agent plugin authoring and human metric governance sign-off.
+
 ## 0.5.0
 
 - Enforce numeric report verification as a hard delivery gate on `wbo run finish` when workflow outputs declare `require_numeric_check` or `numeric_manifest`, binding report, manifest and pinned-source digests in the hash-chained run log.
