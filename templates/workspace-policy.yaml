@@ -10,8 +10,12 @@ required_plugins: []
 # Optional allowlist map of plugin_id -> {min_version, max_version}. Omit or set null to allow any valid declarative plugin.
 allowed_plugins: null
 
-# Require every report-producing workflow output step (.md/.docx/.pptx/.pdf/.xlsx) to bind a numeric check manifest.
+# Require report outputs (.md/.markdown/.txt/.docx/.pptx/.pdf/.xlsx) to declare a numeric check manifest.
 require_numeric_checks_for_outputs: false
+
+# Require every check in a report output's manifest to bind an authoritative metric ID.
+# This also requires a numeric manifest on each report output.
+require_authoritative_metrics_for_outputs: false
 
 # Treat missing external CLI tools in plugin requires_tools as validation errors instead of warnings.
 require_tools_present: false

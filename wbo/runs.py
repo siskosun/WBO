@@ -6,9 +6,9 @@ from functools import wraps
 import yaml
 from .util import atomic_write_text,file_lock,safe_path,sha256_file,write_json
 from .metrics import load_metrics_catalog
-from .plugins import lock_path,resolve_skill_dir,resolve_workflow_file,validate_active_plugin_set
+from .plugins import disabled_plugin_ids, load_workspace_policy, lock_path, resolve_skill_dir, resolve_workflow_file, validate_active_plugin_set
 from .report_numeric import validate_report_manifest
-from .workflow import declared_numeric_manifest,load_workflow,validate_workflow
+from .workflow import declared_numeric_manifest, is_report_output, load_workflow, validate_workflow
 
 def _now():return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 def _events_path(workspace):
@@ -68,6 +68,24 @@ def _load_snapshot(workspace,start):
         asset=safe_path(workspace,relative)
         if not asset.is_file() or sha256_file(asset)!=expected:raise ValueError(f"Archived plugin asset changed: {relative}")
     return data
+
+
+def _load_metrics_snapshot(workspace, start):
+    relative = f".wbo/runs/{start['run_id']}/metrics-catalog.json"
+    expected = start.get("plugin_asset_sha256", {}).get(relative)
+    if expected is None:
+        # Older runs with purely numeric checks can finish without a catalog.
+        return {"metrics": {}, "errors": ["No metric snapshot for this run. Start a new run to use authoritative metrics."]}, None
+    path = safe_path(workspace, relative)
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError("Run metric snapshot hash mismatch")
+    metrics = json.loads(data)
+    if not isinstance(metrics, dict):
+        raise ValueError("Run metric snapshot must contain a metric catalog")
+    return {"metrics": metrics, "errors": [], "disabled_plugins": start.get("disabled_metric_plugins", ())}, expected
+
+
 def _latest(events):
     return {e["step_id"]:e for e in events if e.get("event")=="step"}
 def _active(events):
@@ -106,11 +124,15 @@ def _typed_value(value,kind):
 
 @_locked
 def start_run(workspace,workflow_ref,inputs=None):
-    plugin_state=validate_active_plugin_set(workspace)
+    lpath = lock_path(workspace)
+    initial_lock_sha = sha256_file(lpath) if lpath.is_file() else None
+    workspace_policy = load_workspace_policy(workspace)
+    plugin_state=validate_active_plugin_set(workspace, workspace_policy=workspace_policy)
     if not plugin_state["ok"]:
         raise ValueError("Active plugin set is invalid: "+"; ".join(plugin_state["errors"]))
     candidate,wf_plugin_id,wf_display_ref=resolve_workflow_file(workspace,workflow_ref)
-    data=load_workflow(candidate);errors=validate_workflow(data,workspace,plugin_id=wf_plugin_id)
+    data=load_workflow(candidate)
+    errors=validate_workflow(data,workspace,plugin_id=wf_plugin_id,workspace_policy=workspace_policy)
     if errors:raise ValueError("Invalid workflow: "+"; ".join(errors))
     definitions={x["id"]:x for x in data.get("inputs",[])}
     supplied=inputs or {}
@@ -119,6 +141,7 @@ def start_run(workspace,workflow_ref,inputs=None):
     rid=uuid.uuid4().hex;run_dir=safe_path(workspace,f".wbo/runs/{rid}")
     run_dir.mkdir(parents=True,exist_ok=False)
     resolved={};hashes={};snapshots={};source_paths={};scripts={};outputs={};numeric_manifests={};plugin_assets={}
+    numeric_requirements = {}
     try:
         for name,item in definitions.items():
             if name not in supplied and "default" not in item:
@@ -150,6 +173,9 @@ def start_run(workspace,workflow_ref,inputs=None):
                     mpath=_numeric_manifest_path(workspace,declared_manifest,rid).relative_to(workspace).as_posix()
                     if mpath in numeric_manifests.values():raise ValueError("Duplicate resolved numeric manifest path")
                     numeric_manifests[step["id"]]=mpath
+                    required_ids = step.get("required_metric_ids", [])
+                    if required_ids or (workspace_policy["require_authoritative_metrics_for_outputs"] and is_report_output(step)):
+                        numeric_requirements[step["id"]] = {"require_metrics": True, "required_metric_ids": required_ids}
             if step["type"]=="local_script":
                 path=safe_path(workspace,step["path"].replace("\\","/"));scripts[path.relative_to(workspace).as_posix()]=sha256_file(path)
             if step["type"]=="skill":
@@ -163,19 +189,32 @@ def start_run(workspace,workflow_ref,inputs=None):
                         if item_file.is_file():
                             plugin_assets[item_file.relative_to(workspace).as_posix()]=sha256_file(item_file)
         plugins_lock_sha=None
-        lpath=lock_path(workspace)
         if lpath.is_file():
             lock_snap=run_dir/"plugins-lock.json"
             shutil.copy2(lpath,lock_snap)
             plugins_lock_sha=sha256_file(lock_snap)
             plugin_assets[lock_snap.relative_to(workspace).as_posix()]=plugins_lock_sha
         metrics_catalog=load_metrics_catalog(workspace)
-        if metrics_catalog["metrics"]:
+        if not metrics_catalog["ok"]:
+            raise ValueError("Cannot snapshot run metrics: " + "; ".join(metrics_catalog["errors"]))
+        for step_id, requirements in numeric_requirements.items():
+            missing = sorted(set(requirements["required_metric_ids"]).difference(metrics_catalog["metrics"]))
+            if missing:
+                raise ValueError(f"Output {step_id} requires unknown metric IDs: " + ", ".join(missing))
+        if metrics_catalog["metrics"] or numeric_manifests:
             metrics_snap=run_dir/"metrics-catalog.json"
             write_json(metrics_snap,metrics_catalog["metrics"])
             plugin_assets[metrics_snap.relative_to(workspace).as_posix()]=sha256_file(metrics_snap)
+        disabled_metrics = disabled_plugin_ids(workspace) if numeric_manifests else ()
+        current_lock_sha = sha256_file(lpath) if lpath.is_file() else None
+        if initial_lock_sha != plugins_lock_sha or initial_lock_sha != current_lock_sha:
+            raise ValueError("Plugin versions changed while snapshotting the run. Start it again.")
         snapshot=run_dir/"workflow.yaml";atomic_write_text(snapshot,yaml.safe_dump(data,allow_unicode=True,sort_keys=False))
         event={"at":_now(),"event":"run_started","run_id":rid,"workflow_id":data["id"],"workflow_version":str(data["version"]),"workflow_path":wf_display_ref,"workflow_plugin":wf_plugin_id,"snapshot_path":snapshot.relative_to(workspace).as_posix(),"workflow_sha256":sha256_file(snapshot),"inputs":resolved,"input_source_paths":source_paths,"input_snapshots":snapshots,"input_sha256":hashes,"script_sha256":scripts,"resolved_outputs":outputs,"resolved_numeric_manifests":numeric_manifests,"active_plugins":plugin_state["active_plugins"],"plugins_lock_sha256":plugins_lock_sha,"plugin_asset_sha256":plugin_assets}
+        if numeric_requirements:
+            event["numeric_requirements"] = numeric_requirements
+        if disabled_metrics:
+            event["disabled_metric_plugins"] = list(disabled_metrics)
         return _append(workspace,event)
     except Exception:
         shutil.rmtree(run_dir,ignore_errors=True);raise
@@ -232,15 +271,19 @@ def finish_run(workspace,run_id,status,summary=""):
     events=_run_events(workspace,run_id);_active(events)
     numeric_verifications={}
     if status=="completed":
-        data=_load_snapshot(workspace,events[0]);latest=_latest(events)
+        start = events[0]
+        data=_load_snapshot(workspace,start);latest=_latest(events)
         incomplete=[s["id"] for s in data["steps"] if latest.get(s["id"],{}).get("status") not in {"completed","skipped"}]
         if incomplete:raise ValueError("Cannot complete run; unfinished steps: "+", ".join(incomplete))
-        required_manifests=dict(events[0].get("resolved_numeric_manifests",{}))
+        required_manifests=dict(start.get("resolved_numeric_manifests",{}))
         for step in data["steps"]:
             if step["type"]=="output" and step["id"] not in required_manifests:
                 declared_manifest=declared_numeric_manifest(step)
                 if declared_manifest is not None:
                     required_manifests[step["id"]]=_numeric_manifest_path(workspace,declared_manifest,run_id).relative_to(workspace).as_posix()
+        if required_manifests:
+            metrics_snapshot, metrics_sha = _load_metrics_snapshot(workspace, start)
+        numeric_requirements = start.get("numeric_requirements", {})
         for step in data["steps"]:
             e=latest[step["id"]]
             if step["type"]=="output" and e["status"]=="completed" and not e.get("output_sha256"):raise ValueError("Output not recorded")
@@ -249,11 +292,19 @@ def finish_run(workspace,run_id,status,summary=""):
                 if not path.is_file() or sha256_file(path)!=e["output_sha256"]:raise ValueError(f"Output missing or changed since completion: {e['output_ref']}")
             if step["type"]=="output" and e["status"]=="completed" and step["id"] in required_manifests:
                 manifest_rel=required_manifests[step["id"]]
-                expected_output_rel=events[0]["resolved_outputs"][step["id"]]
+                expected_output_rel=start["resolved_outputs"][step["id"]]
                 manifest_file=safe_path(workspace,manifest_rel)
                 if not manifest_file.is_file():
                     raise ValueError(f"Missing required numeric check manifest for output {step['id']}: {manifest_rel}")
-                verdict=validate_report_manifest(workspace,manifest_rel,require_pinned_sources=True,expected_report_path=expected_output_rel)
+                requirements = numeric_requirements.get(step["id"], {})
+                verdict = validate_report_manifest(
+                    workspace,
+                    manifest_rel,
+                    require_pinned_sources=True,
+                    expected_report_path=expected_output_rel,
+                    metrics_snapshot=metrics_snapshot,
+                    **requirements,
+                )
                 if not verdict["ok"]:
                     raise ValueError(f"Numeric verification failed for output {step['id']} ({manifest_rel}): "+"; ".join(verdict["errors"]))
                 output_file=safe_path(workspace,expected_output_rel)
@@ -274,6 +325,10 @@ def finish_run(workspace,run_id,status,summary=""):
                     "sources":verdict["sources"],
                     "summary":verdict["summary"],
                 }
+                if metrics_sha is not None:
+                    numeric_verifications[step["id"]]["metrics_catalog_sha256"] = metrics_sha
+                if requirements:
+                    numeric_verifications[step["id"]]["required_metric_ids"] = requirements["required_metric_ids"]
     event={"at":_now(),"event":"run_finished","run_id":run_id,"status":status}
     if numeric_verifications:event["numeric_verifications"]=numeric_verifications
     if summary:event["summary"]=summary[:4000]

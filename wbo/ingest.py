@@ -20,6 +20,7 @@ from .resources import KNOWLEDGE_COMPILER_COMMIT
 
 SUPPORTED={".pdf",".pptx",".docx",".xlsx",".csv",".md",".txt"}
 KC_PIN=KNOWLEDGE_COMPILER_COMMIT
+WINDOWS_MAX_PATH = 260
 
 def _now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -48,8 +49,46 @@ def _original_path(workspace,source):
     if path.is_relative_to(workspace):path=safe_path(workspace,path)
     return path.resolve()
 
+def _windows_long_paths_disabled():
+    if sys.platform != "win32":
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as key:
+            enabled, _ = winreg.QueryValueEx(key, "LongPathsEnabled")
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return enabled != 1
+
+
+def _exceeds_windows_path_limit(path):
+    value = os.fspath(path)
+    return not value.startswith("\\\\?\\") and len(value.encode("utf-16-le", "surrogatepass")) // 2 >= WINDOWS_MAX_PATH
+
+
+def _check_archive_paths(workspace, paths):
+    if not _windows_long_paths_disabled():
+        return
+    for path in paths:
+        if _exceeds_windows_path_limit(path):
+            relative = path.relative_to(workspace).as_posix()
+            raise ValueError(f"Windows path limit reached for {relative}. Use a shorter WBO workspace path and retry.")
+
+
+def _archive_error(exc):
+    winerror = getattr(exc, "winerror", None)
+    filename = getattr(exc, "filename", None)
+    if winerror == 206 or (winerror in (2, 3) and filename and _exceeds_windows_path_limit(filename)):
+        return ValueError(f"Windows path limit while archiving: {exc}. Use a shorter WBO workspace path and retry.")
+    return exc
+
+
 def _store_original(workspace,original,source_id,digest,suffix):
     target=safe_path(workspace,f"materials/{source_id}/versions/{digest}/original{suffix}")
+    _check_archive_paths(workspace, (target,))
     target.parent.mkdir(parents=True,exist_ok=True)
     if target.exists():
         if not target.is_file() or sha256_file(target)!=digest:
@@ -69,11 +108,12 @@ def _store_original(workspace,original,source_id,digest,suffix):
 def _extract(workspace,material,display_name,source_id,digest,suffix,max_rows,timeout):
     started=time.monotonic()
     raw_root=safe_path(workspace,f"raw/{source_id}/versions/{digest}")
-    raw_root.mkdir(parents=True,exist_ok=True)
     options={"max_rows":max_rows}
     extractor=_extractor_id(suffix)
     extraction_id=extractor+"-"+uuid.uuid4().hex[:12]
     target=safe_path(workspace,raw_root/extraction_id)
+    _check_archive_paths(workspace, (target,))
+    raw_root.mkdir(parents=True,exist_ok=True)
     runtime=safe_path(workspace,".wbo");runtime.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="extract-",dir=runtime) as temp:
         staging=Path(temp);staged_raw=staging/"raw";staged_raw.mkdir()
@@ -95,11 +135,15 @@ def _extract(workspace,material,display_name,source_id,digest,suffix,max_rows,ti
             if path.is_file() and not path.name.startswith("."):extracted.append(path.relative_to(staged_raw))
         primary=next((p for p in extracted if p.suffix.lower()==".md"),None)
         if primary is None:raise RuntimeError("Extractor produced no Markdown file")
+        _check_archive_paths(workspace, (target / relative for relative in extracted))
+        hashes = {
+            (target / relative).relative_to(workspace).as_posix(): sha256_file(staged_raw / relative)
+            for relative in extracted
+        }
+        primary_text = (staged_raw / primary).read_text(encoding="utf-8", errors="replace")
         if target.exists():raise FileExistsError("Extraction snapshot already exists")
         staged_raw.rename(target)
-    hashes={(target/p).relative_to(workspace).as_posix():sha256_file(target/p) for p in extracted}
     primary_path=target/primary
-    primary_text=primary_path.read_text(encoding="utf-8",errors="replace")
     return {"extractor":extractor,"extraction_id":extraction_id,"options":options,
             "raw_path":primary_path.relative_to(workspace).as_posix(),"raw_sha256":hashes,"extracted_at":_now(),
             "stats":{"duration_ms":int((time.monotonic()-started)*1000),"file_count":len(extracted),
@@ -124,6 +168,8 @@ def ingest_source(workspace,source,force=False,max_rows=None,historical=False,ti
         version=find_version(record,digest)
         if version:
             try:
+                archived_paths = (version["original_path"], *version.get("raw_sha256", {}))
+                _check_archive_paths(workspace, (safe_path(workspace, path) for path in archived_paths))
                 errors=verify_version(workspace,version)
                 if errors:raise ValueError("; ".join(errors))
             except Exception as exc:
@@ -131,23 +177,41 @@ def ingest_source(workspace,source,force=False,max_rows=None,historical=False,ti
                                        "source_sha256":digest,"error":str(exc)[:1000]})
                 except Exception:pass
                 raise
-        material=safe_path(workspace,version["original_path"]) if version else _store_original(workspace,original,source_id,digest,suffix)
-        material_suffix=material.suffix.lower()
-        expected_extractor=_extractor_id(material_suffix)
-        expected_options={"max_rows":max_rows}
-        matching=next((x for x in reversed((version or {}).get("extractions",[]))
-                       if x.get("extractor")==expected_extractor and x.get("options")==expected_options),None)
-        if matching and not force:extraction=matching;status="unchanged"
-        else:
+        stage = "archive"
+        expected_options = {"max_rows": max_rows}
+        try:
+            material = (
+                safe_path(workspace, version["original_path"]) if version
+                else _store_original(workspace, original, source_id, digest, suffix)
+            )
+            material_suffix = material.suffix.lower()
+            expected_extractor = _extractor_id(material_suffix)
+            matching = next(
+                (item for item in reversed((version or {}).get("extractions", []))
+                 if item.get("extractor") == expected_extractor and item.get("options") == expected_options),
+                None,
+            )
+            if matching and not force:
+                extraction, status = matching, "unchanged"
+            else:
+                stage = "extraction"
+                extraction = _extract(workspace, material, material.name, source_id, digest, material_suffix, max_rows, timeout)
+                status = "copied" if material_suffix in {".md", ".txt"} else "extracted"
+        except Exception as exc:
+            error = _archive_error(exc)
+            failure = {
+                "at": _now(), "status": "failed", "stage": stage, "source_id": source_id,
+                "source_sha256": digest, "error": str(error)[:1000],
+            }
+            if stage == "extraction":
+                failure.update(extractor=expected_extractor, options=expected_options)
             try:
-                extraction=_extract(workspace,material,material.name,source_id,digest,material_suffix,max_rows,timeout)
-            except Exception as exc:
-                try:_record(workspace,{"at":_now(),"status":"failed","stage":"extraction","source_id":source_id,
-                                       "source_sha256":digest,"extractor":expected_extractor,
-                                       "options":expected_options,"error":str(exc)[:1000]})
-                except Exception:pass
-                raise
-            status="copied" if material_suffix in {".md",".txt"} else "extracted"
+                _record(workspace, failure)
+            except Exception:
+                pass
+            if error is not exc:
+                raise error from exc
+            raise
         is_new=version is None
         if is_new:
             version={"sha256":digest,"original_path":material.relative_to(workspace).as_posix(),

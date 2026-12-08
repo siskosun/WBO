@@ -357,21 +357,50 @@ def _evaluate_formula(formula, values):
     return result
 
 
+_MARKDOWN_FRONTMATTER = re.compile(
+    r"\A---[ \t]*\r?\n(.*?)^(?:---|\.\.\.)[ \t]*(?:\r?\n|\Z)", re.MULTILINE | re.DOTALL
+)
+_MARKDOWN_FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+
+
 def _markdown_blocks(text):
+    frontmatter = _MARKDOWN_FRONTMATTER.match(text)
+    if frontmatter:
+        try:
+            metadata = yaml.safe_load(frontmatter.group(1))
+        except yaml.YAMLError:
+            metadata = None
+        if isinstance(metadata, dict):
+            text = text[frontmatter.end():]
+
     blocks = []
-    in_fence = False
     fence = None
+    in_comment = False
     for line in text.splitlines():
-        stripped = line.lstrip()
-        marker = stripped[:3]
-        if marker in {chr(96) * 3, "~~~"}:
-            if not in_fence:
-                in_fence, fence = True, marker
-            elif marker == fence:
-                in_fence, fence = False, None
+        marker = _MARKDOWN_FENCE.match(line)
+        if fence is not None:
+            if (
+                marker and marker[1][0] == fence[0]
+                and len(marker[1]) >= len(fence) and not marker[2].strip()
+            ):
+                fence = None
             continue
-        if not in_fence and line.strip():
-            blocks.append(line)
+        if not in_comment and marker and (marker[1][0] == "~" or "`" not in marker[2]):
+            fence = marker[1]
+            continue
+
+        visible = []
+        while line:
+            if in_comment:
+                _, end, line = line.partition("-->")
+                in_comment = not end
+            else:
+                before, start, line = line.partition("<!--")
+                visible.append(before)
+                in_comment = bool(start)
+        visible_line = "".join(visible)
+        if visible_line.strip():
+            blocks.append(visible_line)
     return blocks
 
 
@@ -583,7 +612,16 @@ def _validate_check(check, blocks, sources, *, metrics_map=None, require_metrics
     }
 
 
-def validate_report_manifest(workspace, manifest_path, *, require_pinned_sources=False, expected_report_path=None):
+def validate_report_manifest(
+    workspace,
+    manifest_path,
+    *,
+    require_pinned_sources=False,
+    expected_report_path=None,
+    metrics_snapshot=None,
+    require_metrics=False,
+    required_metric_ids=(),
+):
     workspace = Path(workspace).resolve()
     result = {
         "ok": False, "manifest": str(manifest_path), "manifest_sha256": None, "report": None,
@@ -656,21 +694,23 @@ def validate_report_manifest(workspace, manifest_path, *, require_pinned_sources
             except Exception as exc:
                 result["errors"].append(f"Source {source_id!r}: {exc}")
 
-        require_metrics = manifest.get("require_metrics", False)
-        if not isinstance(require_metrics, bool):
+        manifest_requires_metrics = manifest.get("require_metrics", False)
+        if not isinstance(manifest_requires_metrics, bool):
             raise ValueError("Manifest require_metrics must be boolean")
+        require_metrics = require_metrics or manifest_requires_metrics
 
         checks = manifest.get("checks")
         if not isinstance(checks, list) or not checks:
             raise ValueError("Manifest checks must be a non-empty list")
 
-        metrics_catalog = load_metrics_catalog(workspace)
-        try:
+        if metrics_snapshot is None:
             from .plugins import disabled_plugin_ids
 
+            metrics_catalog = load_metrics_catalog(workspace)
             disabled_plugins = disabled_plugin_ids(workspace)
-        except ImportError:
-            disabled_plugins = ()
+        else:
+            metrics_catalog = metrics_snapshot
+            disabled_plugins = metrics_snapshot.get("disabled_plugins", ())
         uses_metrics = require_metrics or any(isinstance(c, dict) and c.get("metric_id") is not None for c in checks)
         if uses_metrics and metrics_catalog["errors"]:
             for err in metrics_catalog["errors"]:
@@ -699,6 +739,10 @@ def validate_report_manifest(workspace, manifest_path, *, require_pinned_sources
             except Exception as exc:
                 result["checks"].append({"id": check_id, "status": "error", "message": str(exc)})
                 result["errors"].append(f"Check {check_id or '(unknown)'}: {exc}")
+        verified_metric_ids = {item["metric_id"] for item in result["checks"] if item["status"] == "passed"}
+        missing_metrics = sorted(set(required_metric_ids).difference(verified_metric_ids))
+        if missing_metrics:
+            result["errors"].append("Required metric IDs not verified: " + ", ".join(missing_metrics))
     except Exception as exc:
         result["errors"].append(str(exc))
 

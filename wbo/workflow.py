@@ -1,6 +1,7 @@
 from pathlib import Path
 import re
 import yaml
+from .metrics import METRIC_ID_RE
 from .util import safe_path
 
 ALLOWED={"skill","agent_task","user_approval","local_script","tool_call","output"}
@@ -9,6 +10,11 @@ IDENTIFIER=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,100}$")
 SKILL_REF=re.compile(r"^(?:[a-z][a-z0-9-]{1,31}:)?[A-Za-z0-9][A-Za-z0-9_-]{0,100}$")
 PLACEHOLDERS={"{{run_id}}","{{run_id_short}}","{{date}}"}
 REPORT_OUTPUT_SUFFIXES=(".md",".markdown",".txt",".docx",".pptx",".pdf",".xlsx")
+
+def is_report_output(step):
+    path = step.get("path")
+    return isinstance(path, str) and path.lower().endswith(REPORT_OUTPUT_SUFFIXES)
+
 
 def declared_numeric_manifest(step:dict):
     manifest=step.get("numeric_manifest")
@@ -26,15 +32,20 @@ def load_workflow(path:Path):
     if not isinstance(data,dict):raise ValueError("Workflow must be a YAML mapping")
     return data
 
-def validate_workflow(data,workspace=None,*,plugin_id=None):
+def validate_workflow(data,workspace=None,*,plugin_id=None,workspace_policy=None):
     errors=[]
-    require_numeric_policy=False
-    if workspace is not None:
+    if workspace is not None and workspace_policy is None:
+        from .plugins import load_workspace_policy
+
         try:
-            from .plugins import load_workspace_policy
-            require_numeric_policy=bool(load_workspace_policy(workspace).get("require_numeric_checks_for_outputs",False))
-        except Exception:
-            require_numeric_policy=False
+            workspace_policy = load_workspace_policy(workspace)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            errors.append(f"Workspace policy error: {exc}")
+    workspace_policy = workspace_policy or {}
+    require_report_manifest = (
+        workspace_policy.get("require_numeric_checks_for_outputs", False)
+        or workspace_policy.get("require_authoritative_metrics_for_outputs", False)
+    )
     for key in ("id","name","version","description"):
         if not str(data.get(key,"")).strip():errors.append(f"Missing required field: {key}")
     inputs=data.get("inputs",[])
@@ -86,7 +97,17 @@ def validate_workflow(data,workspace=None,*,plugin_id=None):
                     try:
                         if not safe_path(workspace,normalized).is_file():raise ValueError("Script missing")
                     except ValueError as exc:errors.append(f"Step {i} invalid local_script: {exc}")
+        if "required_metric_ids" in step and kind != "output":
+            errors.append(f"Step {i} required_metric_ids applies to output steps")
         if kind=="output":
+            required_metric_ids = step.get("required_metric_ids", [])
+            if not isinstance(required_metric_ids, list) or any(
+                not isinstance(metric_id, str) or not METRIC_ID_RE.fullmatch(metric_id)
+                for metric_id in required_metric_ids
+            ):
+                errors.append(f"Step {i} output required_metric_ids must be a list of metric IDs")
+            elif len(set(required_metric_ids)) != len(required_metric_ids):
+                errors.append(f"Step {i} output required_metric_ids must be unique")
             if "require_numeric_check" in step and not isinstance(step["require_numeric_check"],bool):
                 errors.append(f"Step {i} output require_numeric_check must be boolean")
             if "numeric_manifest" in step and (not isinstance(step["numeric_manifest"],str) or not step["numeric_manifest"].strip()):
@@ -102,9 +123,11 @@ def validate_workflow(data,workspace=None,*,plugin_id=None):
                     try:safe_path(workspace,check)
                     except ValueError as exc:errors.append(f"Step {i} invalid output: {exc}")
             manifest=declared_numeric_manifest(step)
-            if manifest is None and require_numeric_policy and isinstance(step.get("path"),str):
-                if step["path"].lower().endswith(REPORT_OUTPUT_SUFFIXES):
+            if manifest is None:
+                if require_report_manifest and is_report_output(step):
                     errors.append(f"Step {i} output requires numeric_manifest or require_numeric_check under workspace policy")
+                elif required_metric_ids:
+                    errors.append(f"Step {i} output requires numeric_manifest or require_numeric_check with required_metric_ids")
             if manifest is not None:
                 if any(p not in PLACEHOLDERS for p in re.findall(r"{{[^{}]+}}",manifest)):
                     errors.append(f"Step {i} output numeric_manifest has unsupported placeholder")

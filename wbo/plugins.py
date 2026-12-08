@@ -231,6 +231,7 @@ def load_workspace_policy(workspace: Path) -> dict:
             "required_plugins": [],
             "allowed_plugins": None,
             "require_numeric_checks_for_outputs": False,
+            "require_authoritative_metrics_for_outputs": False,
             "require_tools_present": False,
         }
     if path.is_symlink():
@@ -289,6 +290,9 @@ def load_workspace_policy(workspace: Path) -> dict:
     req_num = data.get("require_numeric_checks_for_outputs", False)
     if not isinstance(req_num, bool):
         raise ValueError("workspace-policy require_numeric_checks_for_outputs must be boolean")
+    req_metrics = data.get("require_authoritative_metrics_for_outputs", False)
+    if not isinstance(req_metrics, bool):
+        raise ValueError("workspace-policy require_authoritative_metrics_for_outputs must be boolean")
     req_tools = data.get("require_tools_present", False)
     if not isinstance(req_tools, bool):
         raise ValueError("workspace-policy require_tools_present must be boolean")
@@ -298,6 +302,7 @@ def load_workspace_policy(workspace: Path) -> dict:
         "required_plugins": required_plugins,
         "allowed_plugins": allowed_plugins,
         "require_numeric_checks_for_outputs": req_num,
+        "require_authoritative_metrics_for_outputs": req_metrics,
         "require_tools_present": req_tools,
     }
 
@@ -331,14 +336,20 @@ def _validate_plugin_skills(plugin_id: str, snap_root: Path, skills_rel: str) ->
     return errors
 
 
-def validate_active_plugin_set(workspace: Path, lock_data: dict | None = None, *, enforce_required_policy: bool = True) -> dict:
+def validate_active_plugin_set(
+    workspace: Path,
+    lock_data: dict | None = None,
+    *,
+    enforce_required_policy: bool = True,
+    workspace_policy: dict | None = None,
+) -> dict:
     workspace = Path(workspace).resolve()
     errors = []
     warnings = []
     missing_tools = []
 
     try:
-        policy = load_workspace_policy(workspace)
+        policy = load_workspace_policy(workspace) if workspace_policy is None else workspace_policy
     except Exception as exc:
         return {
             "ok": False,

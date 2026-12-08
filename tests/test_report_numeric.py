@@ -335,3 +335,33 @@ def test_formula_long_decimal_literal_avoids_float_precision_loss(tmp_path):
     result = validate_report_manifest(root, manifest.relative_to(root))
     assert result["ok"], result["errors"]
     assert result["checks"][0]["expected_rounded"] == "1"
+
+
+@pytest.mark.parametrize("hidden_text", [
+    "---\nsummary: >-\n  8月钓钓乐净收入：30.3 万元\n---\n",
+    "<!-- 8月钓钓乐净收入：30.3 万元 -->\n",
+    "<!--\n8月钓钓乐净收入：30.3 万元\n-->\n",
+    "````markdown\n```\n8月钓钓乐净收入：30.3 万元\n````\n",
+])
+def test_markdown_numeric_check_ignores_hidden_anchors(tmp_path, hidden_text):
+    root, manifest, _, _ = _workspace(tmp_path)
+    report = root / "outputs/report.md"
+    report.write_text(hidden_text + "\n可见收入：33.0 万元\n", encoding="utf-8")
+    result = validate_report_manifest(root, manifest)
+    assert not result["ok"]
+    assert "Report anchor was not found" in result["errors"][0]
+
+
+def test_markdown_numeric_check_preserves_visible_table_and_comment_neighbors(tmp_path):
+    root, manifest, _, _ = _workspace(tmp_path)
+    report = root / "outputs/report.md"
+    report.write_text(
+        "```html\n<!-- an unclosed comment in a code example\n```\n"
+        "<!-- an old note: 8月钓钓乐净收入：99.9 万元 -->\n"
+        "| 指标 | 数值 |\n| --- | --- |\n"
+        "| 8月钓钓乐净收入： | <!-- hide this note -->30.3 万元 |\n",
+        encoding="utf-8",
+    )
+    result = validate_report_manifest(root, manifest)
+    assert result["ok"], result["errors"]
+    assert result["checks"][0]["actual"] == "30.3"

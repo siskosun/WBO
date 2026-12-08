@@ -4,6 +4,8 @@ WBO 0.5.1 is a local-first workspace for retaining work knowledge, reusable Agen
 
 ## Quick start
 
+[中文使用说明](docs/usage-zh-CN.md) covers installation, Agent workflows, and department plugins.
+
 Requirements: Python 3.10+ and Git.
 
 ```bash
@@ -99,6 +101,8 @@ Corrections preview by default. Only add `--apply` after reviewing the proposed 
 ## Report numeric validation and delivery gates
 
 Use `wbo report validate report-checks/<name>.numeric.yaml` to compare report values with independently calculated results from CSV, TSV or XLSX sources. Sources can bind either a workspace-relative `path` + `sha256` or a registered `source_id` + `version` from `manifests/source-registry.json`. Authoritative metric definitions under `metrics/` or active plugins lock approved formulas, units, required filter dimensions, input role constraints and cross-input dimension alignment. Workflow `output` steps can set `require_numeric_check: true` or `numeric_manifest: ...`; `wbo run finish` enforces pinned sources, target-report path identity, report/manifest hash consistency and passing checks before marking a run `completed`.
+
+Completion uses the metric catalog archived at run start, with its hash in the verification receipt. Enable `require_authoritative_metrics_for_outputs` in workspace policy to require authoritative metric IDs on report outputs. Add `required_metric_ids` to a numeric-gated output to require specific figures. Markdown anchors are matched in visible lines after excluding leading YAML metadata, HTML comments and fenced code.
 
 ## Declarative plugins and workspace policy
 

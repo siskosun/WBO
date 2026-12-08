@@ -129,9 +129,23 @@ def test_approval_risk_metadata_is_validated():
     assert any("impact" in error for error in errors)
 
 
-def test_finish_run_enforces_numeric_delivery_gate(tmp_path):
+@pytest.mark.parametrize("has_metric_snapshot", [True, False])
+def test_finish_run_enforces_numeric_delivery_gate(tmp_path, monkeypatch, has_metric_snapshot):
     import hashlib
     import yaml
+
+    if not has_metric_snapshot:
+        from wbo import runs
+
+        append = runs._append
+
+        def append_legacy_event(workspace, event):
+            if event["event"] == "run_started":
+                snapshot = f".wbo/runs/{event['run_id']}/metrics-catalog.json"
+                event["plugin_asset_sha256"].pop(snapshot, None)
+            return append(workspace, event)
+
+        monkeypatch.setattr(runs, "_append", append_legacy_event)
     workspace=tmp_path/"workspace";init_workspace(workspace)
     source=workspace/"materials"/"spend.csv"
     source.write_text("channel,amount\ndouyin,12\n",encoding="utf-8")
@@ -211,6 +225,12 @@ steps:
         finish_run(workspace,rid2,"completed")
 
     manifest_data["sources"]["spend"]["sha256"]=source_sha
+    if not has_metric_snapshot:
+        manifest_data["checks"][0]["metric_id"] = "ads.spend"
+        (workspace / man2_rel).write_text(yaml.safe_dump(manifest_data, allow_unicode=True), encoding="utf-8")
+        with pytest.raises(ValueError, match="No metric snapshot for this run"):
+            finish_run(workspace, rid2, "completed")
+        del manifest_data["checks"][0]["metric_id"]
     (workspace/man2_rel).write_text(yaml.safe_dump(manifest_data,allow_unicode=True,sort_keys=False),encoding="utf-8")
     done=finish_run(workspace,rid2,"completed")
     assert done["status"]=="completed"
@@ -220,3 +240,91 @@ steps:
     assert receipt["manifest_sha256"]==hashlib.sha256((workspace/man2_rel).read_bytes()).hexdigest()
     assert receipt["sources"]["spend"]["sha256"]==source_sha
     assert (workspace/receipt["manifest_snapshot_path"]).is_file()
+
+
+def test_numeric_completion_uses_the_metrics_from_the_started_plugin_version(tmp_path):
+    import hashlib
+
+    import yaml
+
+    from wbo.plugins import init_plugin, install_plugin, pin_plugin_version
+    from wbo.report_numeric import validate_report_manifest
+
+    workspace = tmp_path / "ws"
+    init_workspace(workspace)
+    plugin = tmp_path / "growth"
+    init_plugin(plugin, "growth")
+    install_plugin(workspace, plugin)
+
+    source = workspace / "materials/spend.csv"
+    source.write_text("period,amount\n2026-08,12\n", encoding="utf-8")
+    source_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    flow = workspace / "workflows/delivery.yaml"
+    flow.write_text(
+        "id: delivery\nname: Delivery\nversion: '1'\ndescription: Verify a report\n"
+        "steps:\n"
+        "  - id: report\n    type: output\n    path: outputs/report.md\n"
+        "    require_numeric_check: true\n    required_metric_ids: [growth.sample_total]\n",
+        encoding="utf-8",
+    )
+
+    def record_report(started, amount, formula):
+        run_id = started["run_id"]
+        report_ref = started["resolved_outputs"]["report"]
+        path = workspace / report_ref
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"Spend: {amount} 元\n", encoding="utf-8")
+        record_step(workspace, run_id, "report", "started")
+        record_step(workspace, run_id, "report", "completed")
+        manifest_path = workspace / started["resolved_numeric_manifests"]["report"]
+        manifest = {
+            "schema_version": 1, "report": report_ref,
+            "sources": {"spend": {"path": "materials/spend.csv", "sha256": source_sha}},
+            "checks": [{
+                "id": "spend", "metric_id": "growth.sample_total", "target": {"anchor": "Spend: "},
+                "unit": "元", "decimals": 0, "formula": formula,
+                "inputs": {"amount": {
+                    "source": "spend", "column": "amount", "aggregation": "sum", "filters": {"period": "2026-08"},
+                }},
+            }],
+        }
+        manifest_path.write_text(yaml.safe_dump(manifest, allow_unicode=True), encoding="utf-8")
+        return manifest_path
+
+    first = start_run(workspace, "delivery.yaml")
+    old_manifest = record_report(first, 12, "amount")
+    plugin_manifest = plugin / "plugin.yaml"
+    plugin_manifest.write_text(plugin_manifest.read_text(encoding="utf-8").replace("0.1.0", "0.1.1"), encoding="utf-8")
+    metrics = plugin / "metrics/growth-metrics.yaml"
+    original = metrics.read_text(encoding="utf-8")
+    metrics.write_text(original.replace('approved_formula: "amount"', 'approved_formula: "amount * 2"'), encoding="utf-8")
+    install_plugin(workspace, plugin, activate=False)
+    pin_plugin_version(workspace, "growth", "0.1.1")
+
+    current = validate_report_manifest(workspace, old_manifest)
+    assert any("approved formula" in error for error in current["errors"])
+    first_receipt = finish_run(workspace, first["run_id"], "completed")["numeric_verifications"]["report"]
+    snapshot = workspace / ".wbo" / "runs" / first["run_id"] / "metrics-catalog.json"
+    assert first_receipt["metrics_catalog_sha256"] == hashlib.sha256(snapshot.read_bytes()).hexdigest()
+
+    second = start_run(workspace, "delivery.yaml")
+    record_report(second, 24, "amount * 2")
+    second_receipt = finish_run(workspace, second["run_id"], "completed")["numeric_verifications"]["report"]
+    assert first_receipt["metrics_catalog_sha256"] != second_receipt["metrics_catalog_sha256"]
+
+
+def test_workspace_authority_requires_a_manifest_even_without_numeric_policy(tmp_path):
+    from wbo.workflow import validate_workflow
+
+    workspace = tmp_path / "ws"
+    init_workspace(workspace)
+    policy = workspace / "manifests/workspace-policy.yaml"
+    policy.write_text("schema_version: 1\nrequire_authoritative_metrics_for_outputs: true\n", encoding="utf-8")
+    flow = {
+        "id": "report", "name": "Report", "version": "1", "description": "Write a report",
+        "steps": [{"id": "out", "type": "output", "path": "outputs/report.md"}],
+    }
+    errors = validate_workflow(flow, workspace)
+    assert any("requires numeric_manifest or require_numeric_check under workspace policy" in error for error in errors)
+    flow["steps"][0]["require_numeric_check"] = True
+    assert not validate_workflow(flow, workspace)

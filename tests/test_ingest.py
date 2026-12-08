@@ -105,3 +105,56 @@ def test_kc_pin_change_invalidates_cached_extraction_and_moves_pointer(tmp_path,
     assert version["raw_path"]!=first_path
     assert version["raw_path"] in version["raw_sha256"]
     assert version["extractions"][-1]["extractor"]=="kc-ffffffffffff"
+
+
+def test_long_windows_archive_path_blocks_publish_and_allows_retry(tmp_path, monkeypatch):
+    import json
+
+    import pytest
+
+    import wbo.ingest as ingest
+    from wbo.source_registry import load_registry
+
+    workspace = tmp_path / "ws"
+    init_workspace(workspace)
+    source = tmp_path / "notes.md"
+    source.write_text("source text", encoding="utf-8")
+    # Set a limit just below the generated raw filename and above the original.
+    raw_path = workspace / "raw" / ("src-" + "0" * 32) / "versions" / ("0" * 64) / "verbatim-v1-000000000000" / "source.md"
+    limit = len(str(raw_path).encode("utf-16-le")) // 2
+    monkeypatch.setattr(ingest, "WINDOWS_MAX_PATH", limit)
+    monkeypatch.setattr(ingest, "_windows_long_paths_disabled", lambda: True)
+
+    with pytest.raises(ValueError, match="Windows path limit.*source.md.*shorter WBO workspace path"):
+        ingest_source(workspace, source)
+    assert load_registry(workspace)["sources"] == []
+    assert list((workspace / "raw").rglob("source.md")) == []
+    assert list((workspace / ".wbo").glob("extract-*")) == []
+    original, = (workspace / "materials").rglob("original.md")
+    assert original.read_bytes() == source.read_bytes()
+    history = workspace / "manifests/ingest-history.jsonl"
+    assert json.loads(history.read_text(encoding="utf-8").splitlines()[-1])["status"] == "failed"
+
+    monkeypatch.setattr(ingest, "_windows_long_paths_disabled", lambda: False)
+    assert ingest_source(workspace, source)["status"] == "copied"
+    assert ingest_source(workspace, source)["status"] == "unchanged"
+
+
+def test_ingest_explains_windows_path_error_from_filesystem(tmp_path, monkeypatch):
+    import pytest
+
+    import wbo.ingest as ingest
+
+    workspace = tmp_path / "ws"
+    init_workspace(workspace)
+    source = tmp_path / "notes.md"
+    source.write_text("source text", encoding="utf-8")
+
+    def fail(*_args, **_kwargs):
+        error = OSError("archive file name is too long")
+        error.winerror = 206
+        raise error
+
+    monkeypatch.setattr(ingest, "_extract", fail)
+    with pytest.raises(ValueError, match="Windows path limit.*shorter WBO workspace path"):
+        ingest_source(workspace, source)

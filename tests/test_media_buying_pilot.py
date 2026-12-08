@@ -268,3 +268,53 @@ def test_media_buying_pilot_blocks_roi_inversion_and_dimension_drift_then_delive
     assert receipt["summary"] == {"total": 3, "passed": 3, "failed": 0, "errors": 0}
     assert receipt["sources"]["ads_table"]["registry_source_id"] == ingested["source_id"]
     assert receipt["sources"]["ads_table"]["registry_version"] == ingested["source_sha256"]
+
+
+def _record_pilot_output(workspace, docx_mod):
+    run = start_run(workspace, "media-buying-report.yaml")
+    report_ref = run["resolved_outputs"]["deliver_report"]
+    _write_docx_report(docx_mod, workspace / report_ref)
+    record_step(workspace, run["run_id"], "deliver_report", "started")
+    record_step(workspace, run["run_id"], "deliver_report", "completed")
+    return run, report_ref, workspace / run["resolved_numeric_manifests"]["deliver_report"]
+
+
+def test_workspace_authority_is_frozen_and_cannot_be_weakened_by_manifest(tmp_path):
+    workspace, ingested, docx_mod = _setup_media_buying_pilot(tmp_path)
+    policy = workspace / "manifests/workspace-policy.yaml"
+    policy.write_text("schema_version: 1\nrequire_authoritative_metrics_for_outputs: true\n", encoding="utf-8")
+    run, report_ref, manifest_file = _record_pilot_output(workspace, docx_mod)
+    policy.write_text("schema_version: 1\nrequire_authoritative_metrics_for_outputs: false\n", encoding="utf-8")
+
+    unbound = _base_manifest(report_ref, ingested)
+    unbound["require_metrics"] = False
+    unbound["checks"][2].pop("metric_id")
+    manifest_file.write_text(yaml.safe_dump(unbound, allow_unicode=True), encoding="utf-8")
+    with pytest.raises(ValueError, match="must bind an authoritative metric_id"):
+        finish_run(workspace, run["run_id"], "completed")
+
+    bound = _base_manifest(report_ref, ingested)
+    bound["require_metrics"] = False
+    manifest_file.write_text(yaml.safe_dump(bound, allow_unicode=True), encoding="utf-8")
+    verdict = finish_run(workspace, run["run_id"], "completed")
+    assert verdict["numeric_verifications"]["deliver_report"]["summary"]["passed"] == 3
+
+
+def test_required_metric_ids_must_each_be_verified(tmp_path):
+    workspace, ingested, docx_mod = _setup_media_buying_pilot(tmp_path)
+    workflow_path = workspace / "workflows/media-buying-report.yaml"
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    required_id = "ads.gross_roi_d7_pct"
+    workflow["steps"][0]["required_metric_ids"] = [required_id]
+    workflow_path.write_text(yaml.safe_dump(workflow), encoding="utf-8")
+    run, report_ref, manifest_file = _record_pilot_output(workspace, docx_mod)
+
+    manifest = _base_manifest(report_ref, ingested)
+    roi = manifest["checks"].pop()
+    manifest_file.write_text(yaml.safe_dump(manifest, allow_unicode=True), encoding="utf-8")
+    with pytest.raises(ValueError, match="Required metric IDs not verified: ads.gross_roi_d7_pct"):
+        finish_run(workspace, run["run_id"], "completed")
+    manifest["checks"].append(roi)
+    manifest_file.write_text(yaml.safe_dump(manifest, allow_unicode=True), encoding="utf-8")
+    verdict = finish_run(workspace, run["run_id"], "completed")
+    assert verdict["numeric_verifications"]["deliver_report"]["required_metric_ids"] == [required_id]
