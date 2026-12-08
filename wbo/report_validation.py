@@ -160,8 +160,8 @@ def validate_report_numbers(workspace,spec_path):
             count=report.count(anchor)
             if count!=1:errors.append("report_anchor must occur exactly once; found "+str(count))
             if isinstance(display,str):
-                tokens=re.findall(NUMBER,anchor)
-                if len(tokens)!=1:errors.append("report_anchor must contain exactly one numeric token")
+                tokens=[token.replace(",","") for token in re.findall(NUMBER,anchor)]
+                if tokens.count(display)!=1:errors.append("report_anchor must contain expected_display exactly once as a numeric token: "+display)
         results.append({"id":ident,"ok":not errors,"calculated":str(calculated) if calculated is not None else None,
                         "expected_display":display,"unit":unit,"report_anchor":anchor,"errors":errors})
     return {"ok":all(item["ok"] for item in results) and not source_errors,"report":report_ref,"spec":str(spec_path),
