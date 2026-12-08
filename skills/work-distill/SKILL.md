@@ -22,7 +22,7 @@ Procedure:
 4. For a new knowledge note, use wbo note new with the matching type to create frontmatter, provenance, and an index entry. Then write the evidence-backed content.
 5. Draft source-linked changes. A Skill must define when it applies, inputs, procedure, outputs, failure cases, and verification.
 6. A Workflow must define purpose, version, inputs, ordered steps, approvals, outputs, and recovery conditions.
-7. Run wbo validate and wbo lint; show diffs.
-8. Obtain confirmation before replacing authoritative assets or committing.
+7. For material decision/synthesis conclusions, add optional `claims` entries with stable IDs, statuses, dates and evidence locators that quote or name an exact heading in the registered raw snapshot. Never invent page numbers or anchors.\n8. Run wbo validate and wbo lint; show diffs.
+9. Obtain confirmation before replacing authoritative assets or committing.
 
 A single successful case is not enough to promote a method as a generally effective rule. Mark unvalidated practices as draft or experimental.
