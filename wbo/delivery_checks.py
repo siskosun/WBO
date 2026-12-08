@@ -50,6 +50,14 @@ def verify_delivery(workspace, run_id, step_id, numeric, *, quality_path=None, e
             raise ValueError(f"Data quality verification failed: {quality['errors']}")
         if _source_views(quality["sources"]) != _source_views(numeric["sources"]):
             raise ValueError("Data quality and numeric manifests must reference identical registered source versions and table views")
+        used_sources = {
+            item["source"]
+            for check in numeric["checks"]
+            for item in check["inputs"].values()
+            if item["kind"] == "source"
+        }
+        if used_sources != set(numeric["sources"]):
+            raise ValueError("Every declared numeric source must be used by at least one numeric check")
         quality["manifest_snapshot_path"] = _archive(workspace, run_id, step_id, "quality", quality)
         for index, receipt in enumerate(quality["query_receipts"].values(), start=1):
             receipt["manifest_snapshot_path"] = _archive(workspace, run_id, step_id, f"query-{index}", receipt)
@@ -86,5 +94,6 @@ def verify_delivery(workspace, run_id, step_id, numeric, *, quality_path=None, e
                 else:
                     sources = [link] if link["type"] == "source" else []
                 for source in sources:
+                    _assert_file(workspace, source["original_path"], source["original_sha256"])
                     _assert_file(workspace, source["raw_path"], source["raw_sha256"])
     return result

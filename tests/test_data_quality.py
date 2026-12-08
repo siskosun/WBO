@@ -252,4 +252,17 @@ def test_joint_gate_distinguishes_two_valid_worksheets(tmp_path):
     assert show_run(workspace, run["run_id"])["status"] == "running"
     contract["sources"]["s"]["sheet"] = "Main"
     dump(workspace / quality, contract)
+    # Declaring a table is not enough if the numeric calculation only uses a literal.
+    numeric_file = workspace / numeric
+    numeric_data = yaml.safe_load(numeric_file.read_text(encoding="utf-8"))
+    original_inputs = numeric_data["checks"][0]["inputs"]
+    numeric_data["checks"][0]["inputs"] = {"v": {"value": "100"}}
+    dump(numeric_file, numeric_data)
+    assert validate_data_quality(workspace, quality)["ok"]
+    from wbo.report_numeric import validate_report_manifest
+    assert validate_report_manifest(workspace, numeric)["ok"]
+    with pytest.raises(ValueError, match="Every declared numeric source must be used"):
+        finish_run(workspace, run["run_id"], "completed")
+    numeric_data["checks"][0]["inputs"] = original_inputs
+    dump(numeric_file, numeric_data)
     assert finish_run(workspace, run["run_id"], "completed")["status"] == "completed"

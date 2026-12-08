@@ -118,6 +118,7 @@ def source_locator(workspace, source_id, version, locator):
     if sha256_file(raw) != before or before != record["raw_sha256"][raw_path]:
         raise ValueError("Source extraction changed during verification")
     return {"source_id": source_id, "version": digest(version, "version"),
+            "original_path": record["original_path"], "original_sha256": record["sha256"],
             "raw_path": raw_path, "raw_sha256": before, "locator": locator}
 
 
