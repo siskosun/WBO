@@ -1,5 +1,6 @@
 import math,re
 from collections import Counter
+import yaml
 
 from .review import list_reviews
 from .source_registry import load_registry
@@ -19,6 +20,33 @@ def tokenize(text):
 def _body(text):
     match=FRONTMATTER.match(text)
     return text[match.end():] if match else text
+
+
+def _weighted_terms(path,text,body):
+    counts=Counter(tokenize(body))
+    title=path.stem
+    if path.suffix.lower()!='.md':
+        return counts,title
+    match=FRONTMATTER.match(text)
+    if not match:
+        return counts,title
+    try:
+        metadata=yaml.safe_load(match.group(0)[4:-4])
+    except yaml.YAMLError:
+        return counts,title
+    if not isinstance(metadata,dict):
+        return counts,title
+    value=metadata.get('title')
+    if isinstance(value,str) and value.strip():
+        title=value.strip()
+    for key,weight in (('title',3.0),('aliases',3.0),('tags',2.0),('description',1.5)):
+        value=metadata.get(key)
+        values=[value] if isinstance(value,str) else value if isinstance(value,list) else []
+        tokens=[]
+        for item in values:
+            if isinstance(item,str):tokens.extend(tokenize(item))
+        for token,count in Counter(tokens).items():counts[token]+=count*weight
+    return counts,title
 
 def search_workspace(workspace,query,top_k=10,scope="all"):
     reviews=list_reviews(workspace)
@@ -41,22 +69,23 @@ def search_workspace(workspace,query,top_k=10,scope="all"):
             if path.is_file() and not path.is_symlink():
                 text=path.read_text(encoding="utf-8",errors="replace")
                 body=_body(text) if path.suffix.lower()==".md" else text
-                terms=tokenize(body)
-                if terms:docs.append((path,text,body,terms))
+                counts,title=_weighted_terms(path,text,body)
+                if counts:docs.append((path,text,body,counts,title))
     q=list(dict.fromkeys(tokenize(query)))
     if not docs or not q:return []
-    n=len(docs);avg=sum(len(d[3]) for d in docs)/n;df=Counter();freq=[]
-    for _,_,_,terms in docs:
-        counts=Counter(terms);freq.append(counts);df.update(counts.keys())
+    n=len(docs);avg=sum(sum(d[3].values()) for d in docs)/n;df=Counter();freq=[]
+    for _,_,_,counts,_ in docs:
+        freq.append(counts);df.update(counts.keys())
     results=[]
-    for (path,text,body,terms),counts in zip(docs,freq):
+    for (path,text,body,document_counts,title),counts in zip(docs,freq):
         score=0.0
+        document_length=sum(counts.values())
         for term in q:
             tf=counts[term]
             if tf:
                 idf=math.log(1+(n-df[term]+.5)/(df[term]+.5))
-                score+=idf*(tf*2.5)/(tf+1.5*(.25+.75*len(terms)/max(avg,1)))
-        if path.stem.lower() in query.lower():score*=1.5
+                score+=idf*(tf*2.5)/(tf+1.5*(.25+.75*document_length/max(avg,1)))
+        if title.lower() in query.lower():score*=1.5
         if score:
             lines=[line.strip() for line in body.splitlines() if line.strip() and not line.startswith("---")]
             snippet=next((line[:220] for line in lines if set(tokenize(line))&set(q)),lines[0][:220] if lines else "")
@@ -72,6 +101,6 @@ def search_workspace(workspace,query,top_k=10,scope="all"):
                 status="invalid" if relative in invalid else "pending" if relative in pending else "historical" if relative in historical else "legacy" if relative in legacy else "current" if plane=="wiki" else "not_applicable"
             if status in {"pending","historical","legacy","invalid"}:score*=0.25
             if status=="superseded":score*=0.1
-            results.append({"path":relative,"title":path.stem,"score":round(score,5),"snippet":snippet,
+            results.append({"path":relative,"title":title,"score":round(score,5),"snippet":snippet,
                             "source_plane":plane,"source_review_status":status,"untrusted_source":plane=="raw"})
     return sorted(results,key=lambda item:(-item["score"],item["path"]))[:max(1,top_k)]
