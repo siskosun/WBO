@@ -194,3 +194,38 @@ def test_excel_source_and_docx_report_are_supported(tmp_path):
     assert result["ok"], result["errors"]
     assert result["checks"][0]["expected_rounded"] == "20.00"
     assert result["checks"][0]["inputs"]["spend"]["matched_rows"] == 1
+
+
+def test_numeric_report_check_requires_explicit_unit(tmp_path):
+    root, manifest, _, data = _workspace(tmp_path)
+    data["checks"][0].pop("unit")
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert any("must define an explicit non-empty unit" in error for error in result["errors"])
+
+
+def test_workspace_validate_discovers_report_numeric_manifests(tmp_path):
+    from wbo.validate import validate_workspace
+    root, manifest, _, _ = _workspace(tmp_path)
+    result = validate_workspace(root)
+    assert result["ok"], result["errors"]
+    assert not any(str(manifest.relative_to(root)) in item["path"] for item in result["errors"])
+
+
+def test_numeric_report_check_requires_explicit_aggregation(tmp_path):
+    root, manifest, _, data = _workspace(tmp_path)
+    data["checks"][0]["inputs"]["amount"].pop("aggregation")
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert any("must explicitly define a supported aggregation" in error for error in result["errors"])
+
+
+def test_numeric_report_check_requires_at_least_one_input(tmp_path):
+    root, manifest, _, data = _workspace(tmp_path)
+    data["checks"][0]["inputs"] = {}
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    result = validate_report_manifest(root, manifest.relative_to(root))
+    assert not result["ok"]
+    assert any("non-empty inputs mapping" in error for error in result["errors"])

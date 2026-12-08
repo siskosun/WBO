@@ -81,6 +81,8 @@ def _headers_and_rows(path, config):
         workbook = load_workbook(path, read_only=True, data_only=True)
         try:
             sheet_name = config.get("sheet")
+            if not isinstance(sheet_name, str) or not sheet_name.strip():
+                raise ValueError(f"XLSX source {path.name} must explicitly name a worksheet")
             if sheet_name:
                 if sheet_name not in workbook.sheetnames:
                     raise ValueError(f"Worksheet not found in {path.name}: {sheet_name}")
@@ -148,10 +150,10 @@ def _aggregate_input(name, config, sources):
     source = sources[source_id]
     headers = source["headers"]
     column = config.get("column")
-    aggregation = config.get("aggregation", "sum")
+    aggregation = config.get("aggregation")
     filters = config.get("filters", {})
-    if aggregation not in AGGREGATIONS:
-        raise ValueError(f"Unsupported aggregation for input {name!r}: {aggregation}")
+    if not isinstance(aggregation, str) or aggregation not in AGGREGATIONS:
+        raise ValueError(f"Input {name!r} must explicitly define a supported aggregation: {sorted(AGGREGATIONS)}")
     if not isinstance(filters, dict):
         raise ValueError(f"Filters for input {name!r} must be a mapping")
     if aggregation not in {"count"} and (not isinstance(column, str) or column not in headers):
@@ -416,9 +418,9 @@ def _validate_check(check, blocks, sources):
     check_id = check.get("id")
     if not isinstance(check_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", check_id):
         raise ValueError("Each check must have a unique id using letters, numbers, dot, underscore or hyphen")
-    inputs = check.get("inputs", {})
-    if not isinstance(inputs, dict):
-        raise ValueError(f"Inputs for check {check_id!r} must be a mapping")
+    inputs = check.get("inputs")
+    if not isinstance(inputs, dict) or not inputs:
+        raise ValueError(f"Check {check_id!r} must define a non-empty inputs mapping")
     values = {}
     input_details = {}
     for name, config in inputs.items():
@@ -439,6 +441,8 @@ def _validate_check(check, blocks, sources):
     found = _find_report_value(blocks, check.get("target"))
     actual = _decimal(found["value"], f"Report value for check {check_id}")
     expected_unit = check.get("unit")
+    if expected_unit is None:
+        raise ValueError(f"Check {check_id!r} must define an explicit non-empty unit")
     if expected_unit is not None:
         if not isinstance(expected_unit, str) or not expected_unit.strip():
             raise ValueError(f"unit for check {check_id!r} must be a non-empty string")
