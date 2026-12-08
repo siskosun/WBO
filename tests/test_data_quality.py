@@ -226,7 +226,8 @@ def test_joint_gate_distinguishes_two_valid_worksheets(tmp_path):
     ingested = ingest_source(workspace, original)
     source = {"source_id": ingested["source_id"], "version": ingested["source_sha256"]}
     dump(workspace / "workflows/joint.yaml", {"id": "joint", "name": "Joint",
-         "version": "1.0.0", "steps": [{"id": "deliver", "type": "output", "path": "outputs/report.md",
+         "version": "1.0.0", "description": "Synthetic workbook-view mismatch regression",
+         "steps": [{"id": "deliver", "type": "output", "path": "outputs/report.md",
          "require_numeric_check": True, "require_data_quality_check": True,
          "data_quality_manifest": "outputs/report.quality.yaml"}]})
     run = start_run(workspace, "joint.yaml")
