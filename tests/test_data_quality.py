@@ -13,7 +13,7 @@ from wbo.query_receipt import create_query_receipt
 from wbo.source_registry import find_source, find_version, load_registry, reference
 from wbo.workspace import init_workspace
 from wbo.report_evidence import validate_report_evidence
-from wbo.runs import start_run, record_step, finish_run, show_run
+from wbo.runs import start_run, record_step, finish_run, show_run, next_run_step
 
 
 def dump(path, obj):
@@ -266,3 +266,128 @@ def test_joint_gate_distinguishes_two_valid_worksheets(tmp_path):
     numeric_data["checks"][0]["inputs"] = original_inputs
     dump(numeric_file, numeric_data)
     assert finish_run(workspace, run["run_id"], "completed")["status"] == "completed"
+
+
+def test_distinct_output_archives_survive_case_insensitive_filesystems(case, monkeypatch):
+    from wbo import runs
+
+    workspace, source, quality, evidence = case
+    labels = {"Summary": "executive", "summary": "operations"}
+    steps = [{"id": sid, "type": "output", "path": f"outputs/{label}.md", "require_numeric_check": True,
+              "require_data_quality_check": True, "data_quality_manifest": f"outputs/{label}.quality.yaml",
+              "require_query_receipts": True, "require_evidence_check": True,
+              "evidence_manifest": f"outputs/{label}.evidence.yaml"} for sid, label in labels.items()]
+    dump(workspace / "workflows/pair.yaml", {"id": "pair", "name": "Pair", "version": "1",
+         "description": "Verify two independently named reports", "steps": steps})
+    run = start_run(workspace, "pair.yaml")
+    rid = run["run_id"]
+    sql = workspace / "materials/query.sql"
+    sql.write_text("SELECT spend FROM synthetic", encoding="utf-8")
+    sql_sha = hashlib.sha256(sql.read_bytes()).hexdigest()
+    numeric = yaml.safe_load((workspace / "report-checks/report.numeric.yaml").read_text(encoding="utf-8"))
+    for sid, label in labels.items():
+        report = run["resolved_outputs"][sid]
+        dest = workspace / report
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(f"Spend: 100 USD\n\nExample conclusion.\n{label}\n", encoding="utf-8")
+        numeric_path = run["resolved_numeric_manifests"][sid]
+        dump(workspace / numeric_path, {**numeric, "report": {"path": report}})
+        query = f"outputs/runs/{rid}/{label}.receipt.yaml"
+        dump(workspace / query, {"schema_version": 1, "query": {"sql_path": "materials/query.sql",
+             "sql_sha256": sql_sha, "job_id": label}, "result": source})
+        dump(workspace / run["resolved_data_quality_manifests"][sid], {
+             **quality, "sources": {"s": {**source, "query_receipt": query}}})
+        dump(workspace / run["resolved_evidence_manifests"][sid], {
+             **evidence, "report": {"path": report}, "numeric_manifest": numeric_path})
+        record_step(workspace, rid, sid, "started")
+        record_step(workspace, rid, sid, "completed")
+    first = workspace / run["resolved_outputs"]["Summary"]
+    original_bytes = first.read_bytes()
+    validate_numeric = runs.validate_report_manifest
+
+    def save_earlier_report(*args, **kwargs):
+        if kwargs["expected_report_path"] == run["resolved_outputs"]["summary"]:
+            first.write_text("A different edition was saved during verification.", encoding="utf-8")
+        return validate_numeric(*args, **kwargs)
+
+    with monkeypatch.context() as changes:
+        changes.setattr(runs, "validate_report_manifest", save_earlier_report)
+        with pytest.raises(ValueError, match="changed during delivery verification"):
+            finish_run(workspace, rid, "completed")
+    assert show_run(workspace, rid)["status"] == "running"
+    assert not list((workspace / ".wbo" / "runs" / rid).glob("verified-*"))
+    first.write_bytes(original_bytes)
+    done = finish_run(workspace, rid, "completed")
+    paths = set()
+    for sid in labels:
+        checks = done["delivery_verifications"][sid]
+        for entry in (done["numeric_verifications"][sid], checks["data_quality"], checks["evidence"],
+                      checks["data_quality"]["query_receipts"]["s"]):
+            path = entry["manifest_snapshot_path"]
+            assert path.casefold() not in paths
+            paths.add(path.casefold())
+            assert hashlib.sha256((workspace / path).read_bytes()).hexdigest() == entry["manifest_sha256"]
+    assert len(paths) == 8
+
+
+@pytest.mark.parametrize("locator", [{"quote": None}, {"raw_heading": None},
+                                     {"raw_heading": None, "quote": "example"}])
+def test_null_locator_values_cannot_satisfy_a_report_claim(case, locator, capsys):
+    workspace, source, _, evidence = case
+    evidence["claims"][0]["evidence"] = [{"type": "source", **source, "locator": locator}]
+    path = "report-checks/report.evidence.yaml"
+    dump(workspace / path, evidence)
+    assert main(["report", "evidence-validate", path, "-w", str(workspace)]) == 2
+    assert not json.loads(capsys.readouterr().out)["ok"]
+
+
+@pytest.mark.parametrize("edited_before_checks", [False, True])
+def test_rejected_report_can_be_corrected_in_place_with_audited_retry(case, edited_before_checks):
+    workspace, _, _, _ = case
+    steps = [{"id": "collect", "type": "agent_task", "instruction": "Collect the inputs"},
+             {"id": "report", "type": "output", "path": "outputs/report.md", "require_numeric_check": True},
+             {"id": "check", "type": "agent_task", "instruction": "Check this edition of the report"}]
+    dump(workspace / "workflows/retry.yaml", {"id": "retry", "name": "Retry", "version": "1",
+         "description": "Correct only a rejected report and its dependants", "steps": steps})
+    run = start_run(workspace, "retry.yaml")
+    rid = run["run_id"]
+    path = workspace / run["resolved_outputs"]["report"]
+    path.parent.mkdir(parents=True)
+    path.write_text("Spend: 110 USD\n", encoding="utf-8")
+    numeric = yaml.safe_load((workspace / "report-checks/report.numeric.yaml").read_text(encoding="utf-8"))
+    numeric["report"]["path"] = run["resolved_outputs"]["report"]
+    dump(workspace / run["resolved_numeric_manifests"]["report"], numeric)
+    recorded = {}
+    for step in steps:
+        sid = step["id"]
+        record_step(workspace, rid, sid, "started")
+        recorded[sid] = record_step(workspace, rid, sid, "completed")
+    with pytest.raises(ValueError, match="terminal"):
+        record_step(workspace, rid, "report", "started")
+    if edited_before_checks:
+        # Older clients left no rejection event when finish failed.
+        path.write_text("Spend: 100 USD\n", encoding="utf-8")
+    for _ in range(2):
+        with pytest.raises(ValueError, match="changed since completion" if edited_before_checks else "Value mismatch"):
+            finish_run(workspace, rid, "completed")
+    assert next_run_step(workspace, rid)["retryable_outputs"] == ["report"]
+    assert not list((workspace / ".wbo" / "runs" / rid).glob("verified-*"))
+    assert sum(e["event"] == "output_check_rejected" for e in show_run(workspace, rid)["events"]) == 1
+    path.write_text("Spend: 100 USD\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="changed since completion"):
+        finish_run(workspace, rid, "completed")
+    started = record_step(workspace, rid, "report", "started")
+    assert started["retry_of"] == recorded["report"]["event_sha256"]
+    assert started["invalidated_steps"] == ["check"]
+    record_step(workspace, rid, "report", "completed")
+    assert next_run_step(workspace, rid)["step_id"] == "check"
+    with pytest.raises(ValueError, match="unfinished steps: check"):
+        finish_run(workspace, rid, "completed")
+    record_step(workspace, rid, "check", "started")
+    record_step(workspace, rid, "check", "completed")
+    done = finish_run(workspace, rid, "completed")
+    assert done["numeric_verifications"]["report"]["report_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    events = show_run(workspace, rid)["events"]
+    assert recorded["report"] in events and sum(e.get("step_id") == "collect" for e in events) == 2
+    with pytest.raises(ValueError, match="already finished"):
+        record_step(workspace, rid, "report", "started")

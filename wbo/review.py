@@ -24,6 +24,25 @@ def read_note(path):
 def _body_hash(body):
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
+def reference_review_state(source, version, reviews, body):
+    """Return current, acknowledged historical, or pending for one reference."""
+    latest = source["latest_version"]
+    if version == latest:
+        return "current"
+    if not isinstance(reviews, list):
+        reviews = []
+    acknowledged = any(
+        isinstance(review, dict)
+        and review.get("source_id") == source["source_id"]
+        and review.get("from_version") == version
+        and review.get("reviewed_against") == latest
+        and review.get("disposition") == "historical"
+        and review.get("note_body_sha256") == _body_hash(body)
+        for review in reviews
+    )
+    return "historical_acknowledged" if acknowledged else "pending_review"
+
+
 def list_reviews(workspace):
     registry=load_registry(workspace)
     indexed={s["source_id"]:s for s in registry["sources"]}
@@ -59,10 +78,8 @@ def list_reviews(workspace):
                     if isinstance(evidence,list) and any(isinstance(item,dict) and item.get('source_id')==source['source_id'] and item.get('version')==version for item in evidence):
                         affected_claims.append({'id':claim.get('id'),'statement':claim.get('statement')})
             event={"note":relative,"source_id":source["source_id"],"referenced_version":version,"latest_version":latest,"affected_claims":affected_claims}
-            reviews=data.get("source_reviews",[])
-            if not isinstance(reviews,list):reviews=[]
-            acknowledged=any(isinstance(r,dict) and r.get("source_id")==source["source_id"] and r.get("from_version")==version and r.get("reviewed_against")==latest and r.get("disposition")=="historical" and r.get("note_body_sha256")==_body_hash(body) for r in reviews)
-            (historical if acknowledged else pending).append(event)
+            state=reference_review_state(source,version,data.get("source_reviews",[]),body)
+            (historical if state=="historical_acknowledged" else pending).append(event)
     missing=[{"source_id":s["source_id"],"version":s["latest_version"],"display_name":s["display_name"]} for s in registry["sources"] if (s["source_id"],s["latest_version"]) not in summaries]
     stale_checks=[]
     for folder in ("report-checks","outputs"):

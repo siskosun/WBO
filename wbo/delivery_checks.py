@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import tempfile
+from pathlib import Path
+from uuid import uuid4
 
 from .data_quality import validate_data_quality
 from .report_evidence import validate_report_evidence
@@ -20,14 +23,38 @@ def _source_views(sources):
     return keys
 
 
-def _archive(workspace, run_id, step_id, suffix, result):
-    original = safe_path(workspace, result["manifest"])
-    target = safe_path(workspace, f".wbo/runs/{run_id}/delivery/{step_id}.{suffix}.yaml")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(original, target)
-    if sha256_file(target) != result["manifest_sha256"]:
-        raise ValueError(f"{suffix} manifest changed while archiving: {result['manifest']}")
-    return target.relative_to(workspace).as_posix()
+def archive_verified_manifests(workspace, run_id, steps, numeric, delivery):
+    """Publish one complete set; receipt paths identify the archive a reader should open."""
+    entries = []
+    for index, step in enumerate(steps, start=1):
+        sid = step["id"]
+        if sid not in numeric:
+            continue
+        receipt = numeric[sid]
+        entries.append((f"{index}.numeric.yaml", receipt["manifest_path"], receipt))
+        for kind, check in delivery.get(sid, {}).items():
+            entries.append((f"{index}.{kind}.yaml", check["manifest"], check))
+            for number, query in enumerate(check.get("query_receipts", {}).values(), start=1):
+                entries.append((f"{index}.query-{number}.yaml", query["manifest"], query))
+    if not entries:
+        return
+
+    run_dir = safe_path(workspace, f".wbo/runs/{run_id}")
+    # A retry after an interrupted log append must never overwrite an earlier archive.
+    final = run_dir / f"verified-{uuid4().hex[:12]}"
+    with tempfile.TemporaryDirectory(dir=run_dir) as temporary:
+        staged = Path(temporary) / "manifests"
+        staged.mkdir()
+        for name, original, _ in entries:
+            shutil.copyfile(safe_path(workspace, original), staged / name)
+        for name, original, receipt in entries:
+            if sha256_file(staged / name) != receipt["manifest_sha256"]:
+                raise ValueError(f"Manifest changed while archiving: {original}")
+        for sid, receipt in numeric.items():
+            _verify_receipt_files(workspace, receipt, delivery.get(sid, {}))
+        staged.rename(final)
+    for name, _, receipt in entries:
+        receipt["manifest_snapshot_path"] = (final / name).relative_to(workspace).as_posix()
 
 
 def _assert_file(workspace, path, expected):
@@ -36,7 +63,7 @@ def _assert_file(workspace, path, expected):
         raise ValueError(f"File missing or changed during delivery verification: {path}")
 
 
-def verify_delivery(workspace, run_id, step_id, numeric, *, quality_path=None, evidence_path=None,
+def verify_delivery(workspace, numeric, *, quality_path=None, evidence_path=None,
                     require_query_receipts=False):
     result = {}
     # The legacy numeric command accepts its existing schema; joined gates additionally
@@ -58,9 +85,6 @@ def verify_delivery(workspace, run_id, step_id, numeric, *, quality_path=None, e
         }
         if used_sources != set(numeric["sources"]):
             raise ValueError("Every declared numeric source must be used by at least one numeric check")
-        quality["manifest_snapshot_path"] = _archive(workspace, run_id, step_id, "quality", quality)
-        for index, receipt in enumerate(quality["query_receipts"].values(), start=1):
-            receipt["manifest_snapshot_path"] = _archive(workspace, run_id, step_id, f"query-{index}", receipt)
         result["data_quality"] = quality
     if evidence_path is not None:
         evidence = validate_report_evidence(workspace, evidence_path,
@@ -69,11 +93,13 @@ def verify_delivery(workspace, run_id, step_id, numeric, *, quality_path=None, e
                                             numeric_verdict=numeric)
         if not evidence["ok"]:
             raise ValueError(f"Report evidence verification failed: {evidence['errors']}")
-        evidence["manifest_snapshot_path"] = _archive(workspace, run_id, step_id, "evidence", evidence)
         result["evidence"] = evidence
+    return result
 
-    _assert_file(workspace, numeric["manifest"], numeric["manifest_sha256"])
-    _assert_file(workspace, numeric["report"]["path"], numeric["report"]["sha256"])
+
+def _verify_receipt_files(workspace, numeric, result):
+    _assert_file(workspace, numeric["manifest_path"], numeric["manifest_sha256"])
+    _assert_file(workspace, numeric["report_path"], numeric["report_sha256"])
     for source in numeric["sources"].values():
         _assert_file(workspace, source["path"], source["sha256"])
     if "data_quality" in result:
@@ -96,4 +122,3 @@ def verify_delivery(workspace, run_id, step_id, numeric, *, quality_path=None, e
                 for source in sources:
                     _assert_file(workspace, source["original_path"], source["original_sha256"])
                     _assert_file(workspace, source["raw_path"], source["raw_sha256"])
-    return result

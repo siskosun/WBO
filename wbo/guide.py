@@ -137,9 +137,10 @@ def render_guide(workspace):
         "",
         "WBO 是 Agent 的本地工作区。它把来源、可复用的知识、工作流和核验结果留在同一工作区。",
         "",
-        "- 先用 `wbo search` 查找已有知识，新增资料用 `wbo ingest` 登记，结论可用 `wbo note new` 关联来源。",
+        "- 先用 `wbo search` 查找已有知识。本地资料用 `wbo ingest <本地文件> -w <工作区>` 登记，结论可用 `wbo note new` 关联来源。",
+        "- 飞书 Docx 或指向云文档的 Wiki 链接用 `python \"<工作区>/skills/material-ingest/scripts/register_feishu.py\" --doc \"<飞书链接>\" -w \"<工作区>\"` 登记。它使用用户已授权的 `lark-cli`。",
+        "- 单独核验时，先运行 `wbo data receipt <回执清单> --require-pin`，再运行 `wbo data validate <质量清单>`、`wbo report validate <数值清单> --require-pinned` 和 `wbo report evidence-validate <证据清单>`。",
         "- 用 `wbo run start` 启动流程，`wbo run next` 查询步骤，`wbo run finish` 核对交付。",
-        "- 用 `wbo report validate` 核验报告中的已登记数字。",
     ]
     if workspace is None:
         lines.extend([

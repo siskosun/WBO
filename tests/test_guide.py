@@ -1,4 +1,5 @@
 import os
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -149,6 +150,52 @@ def test_native_guide_is_utf8_under_a_different_code_page(tmp_path):
     guide = process.stdout.decode("utf-8")
     assert guide.startswith("# WBO 使用指南\n")
     assert "## 可用模板" in guide
+
+
+def test_native_json_commands_are_utf8_under_a_different_code_page(tmp_path):
+    source_root = Path(__file__).resolve().parents[1]
+    environment = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+    workspace = tmp_path / "研究工作区"
+    process = subprocess.run(
+        [sys.executable, "-B", "-m", "wbo", "init", str(workspace), "--name", "运营资料"],
+        cwd=source_root,
+        env=environment,
+        capture_output=True,
+        timeout=20,
+    )
+    assert process.returncode == 0, process.stderr.decode("utf-8", errors="replace")
+    receipt = json.loads(process.stdout.decode("utf-8"))
+    assert receipt["workspace"] == str(workspace.resolve())
+    assert (workspace / ".wbo" / "config.json").is_file()
+
+    plugin = tmp_path / "部门插件"
+    process = subprocess.run(
+        [
+            sys.executable, "-B", "-m", "wbo", "plugin", "init", str(plugin),
+            "--id", "ops-guide", "--name", "运营插件",
+        ],
+        cwd=source_root,
+        env=environment,
+        capture_output=True,
+        timeout=20,
+    )
+    assert process.returncode == 0, process.stderr.decode("utf-8", errors="replace")
+    assert json.loads(process.stdout.decode("utf-8"))["name"] == "运营插件"
+    assert (plugin / "plugin.yaml").is_file()
+
+
+def test_guide_lists_local_feishu_and_delivery_entry_points(tmp_path):
+    workspace = tmp_path / "workspace"
+    init_workspace(workspace)
+    guide = render_guide(workspace)
+
+    assert "wbo ingest <本地文件> -w <工作区>" in guide
+    assert 'python "<工作区>/skills/material-ingest/scripts/register_feishu.py"' in guide
+    assert '--doc "<飞书链接>" -w "<工作区>"' in guide
+    assert "用户已授权的 `lark-cli`" in guide
+    assert "wbo data receipt <回执清单> --require-pin" in guide
+    assert "wbo data validate <质量清单>" in guide
+    assert "wbo report evidence-validate <证据清单>" in guide
 
 
 def test_guide_moves_a_workflow_to_available_when_its_required_metric_is_registered(tmp_path):

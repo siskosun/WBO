@@ -10,7 +10,7 @@ from .metrics import load_metrics_catalog
 from .plugins import disabled_plugin_ids, load_workspace_policy, lock_path, resolve_skill_dir, resolve_workflow_file, validate_active_plugin_set
 from .filesystem import ignore_platform_metadata
 from .report_numeric import validate_report_manifest
-from .delivery_checks import verify_delivery
+from .delivery_checks import archive_verified_manifests, verify_delivery
 from .step_artifacts import action_input_names, artifact_issue, issue, publish_artifacts, stage_descriptors
 from .workflow import declared_delivery_manifests, declared_numeric_manifest, is_action_json_value, is_report_output, load_workflow, validate_workflow
 
@@ -91,7 +91,34 @@ def _load_metrics_snapshot(workspace, start):
 
 
 def _latest(events):
-    return {e["step_id"]:e for e in events if e.get("event")=="step"}
+    latest = {}
+    for event in events:
+        if event.get("event") == "step":
+            for step_id in event.get("invalidated_steps", ()):
+                latest.pop(step_id, None)
+            latest[event["step_id"]] = event
+    return latest
+
+
+def _retryable_outputs(events, latest):
+    rejected = {event["completion_event_sha256"] for event in events
+                if event.get("event") == "output_check_rejected"}
+    if not rejected:
+        return []
+    return [sid for sid, step in latest.items()
+            if step["status"] == "completed" and (step.get("event_sha256") or _hash_event(step)) in rejected]
+
+
+def _report_rejection(workspace, events, latest, completed, message):
+    sid = completed["step_id"]
+    rid = completed["run_id"]
+    if sid not in _retryable_outputs(events, latest):
+        completion_hash = completed.get("event_sha256") or _hash_event(completed)
+        _append(workspace, {"at": _now(), "event": "output_check_rejected", "run_id": rid,
+                            "step_id": sid, "completion_event_sha256": completion_hash, "reason": message[:2000]})
+    return ValueError(f"{message}. If the report needs correction, use wbo run step {rid} {sid} --status started.")
+
+
 def _active(events):
     if any(e.get("event")=="run_finished" for e in events):raise ValueError("Run is already finished.")
 def _output_path(workspace,declared,run_id):
@@ -335,7 +362,11 @@ def next_run_step(workspace, run_id):
     latest = _latest(events)
     step = _pending_step(data["steps"], latest)
     if step is None:
-        return {"run_id": run_id, "step_id": None, "state": "ready_to_finish"}
+        result = {"run_id": run_id, "step_id": None, "state": "ready_to_finish"}
+        retryable = _retryable_outputs(events, latest)
+        if retryable:
+            result["retryable_outputs"] = retryable
+        return result
 
     last = latest.get(step["id"], {})
     state = last.get("status", "ready")
@@ -448,7 +479,10 @@ def record_step(workspace,run_id,step_id,status,summary="",output_ref=""):
     is_action = step["type"] == "action"
     if is_action and (status != "started" or output_ref):
         raise ValueError("Use wbo run result to close an action attempt.")
-    if last in {"completed","skipped"}:raise ValueError(f"Step already terminal: {step_id}")
+    retry_output = (last == "completed" and status == "started" and step["type"] == "output"
+                    and step_id in _retryable_outputs(events, latest))
+    if last in {"completed","skipped"} and not retry_output:
+        raise ValueError(f"Step already terminal: {step_id}")
     if status=="started":
         if last=="started":raise ValueError("Step already started")
         if any(latest.get(s["id"],{}).get("status") not in {"completed","skipped"} for s in steps[:index]):raise ValueError("Earlier workflow steps are not complete")
@@ -456,6 +490,10 @@ def record_step(workspace,run_id,step_id,status,summary="",output_ref=""):
     if status=="skipped" and (step.get("required",True) or step["type"]=="user_approval"):raise ValueError("Required or approval step cannot be skipped")
     if status=="completed" and step["type"]=="user_approval" and not any(e.get("event")=="approval_granted" and e.get("step_id")==step_id and e.get("step_start_sha256")==latest[step_id]["event_sha256"] for e in events):raise ValueError("No recorded interactive human approval for this attempt")
     event={"at":_now(),"event":"step","run_id":run_id,"step_id":step_id,"status":status}
+    if retry_output:
+        previous = latest[step_id]
+        event["retry_of"] = previous.get("event_sha256") or _hash_event(previous)
+        event["invalidated_steps"] = [s["id"] for s in steps[index + 1:] if s["id"] in latest]
     if events[0].get("action_protocol"):
         event["action_protocol"] = events[0]["action_protocol"]
     if summary:event["summary"]=summary[:2000]
@@ -473,6 +511,42 @@ def record_step(workspace,run_id,step_id,status,summary="",output_ref=""):
         if not path.is_relative_to(root) or not path.is_file():raise ValueError("Output reference must be an existing file under outputs/")
         event["output_ref"]=path.relative_to(workspace).as_posix();event["output_sha256"]=sha256_file(path)
     return _append(workspace,event)
+
+
+def _check_report_output(workspace, start, step, completed, manifest, metrics_snapshot, metrics_sha):
+    sid = step["id"]
+    if not safe_path(workspace, manifest).is_file():
+        raise ValueError(f"Missing required numeric check manifest for output {sid}: {manifest}")
+    requirements = start.get("numeric_requirements", {}).get(sid, {})
+    output = start["resolved_outputs"][sid]
+    numeric = validate_report_manifest(workspace, manifest, require_pinned_sources=True,
+                                       expected_report_path=output, metrics_snapshot=metrics_snapshot,
+                                       **requirements)
+    if not numeric["ok"]:
+        raise ValueError(f"Numeric verification failed for output {sid} ({manifest}): " + "; ".join(numeric["errors"]))
+    if (numeric["report"]["sha256"] != completed["output_sha256"]
+            or sha256_file(safe_path(workspace, output)) != completed["output_sha256"]):
+        raise ValueError(f"Output missing or changed since completion: {output}")
+    receipt = {
+        "manifest_path": manifest, "manifest_sha256": numeric["manifest_sha256"],
+        "report_path": output, "report_sha256": completed["output_sha256"],
+        "sources": numeric["sources"], "summary": numeric["summary"],
+    }
+    if metrics_sha is not None:
+        receipt["metrics_catalog_sha256"] = metrics_sha
+    if requirements:
+        receipt["required_metric_ids"] = requirements["required_metric_ids"]
+
+    delivery = {}
+    if declared_delivery_manifests(step):
+        delivery = verify_delivery(
+            workspace, numeric,
+            quality_path=start.get("resolved_data_quality_manifests", {}).get(sid),
+            evidence_path=start.get("resolved_evidence_manifests", {}).get(sid),
+            require_query_receipts=step.get("require_query_receipts") is True,
+        )
+    return receipt, delivery
+
 
 @_locked
 def finish_run(workspace,run_id,status,summary=""):
@@ -493,7 +567,6 @@ def finish_run(workspace,run_id,status,summary=""):
                     required_manifests[step["id"]]=_numeric_manifest_path(workspace,declared_manifest,run_id).relative_to(workspace).as_posix()
         if required_manifests:
             metrics_snapshot, metrics_sha = _load_metrics_snapshot(workspace, start)
-        numeric_requirements = start.get("numeric_requirements", {})
         for step in data["steps"]:
             e=latest[step["id"]]
             if step["type"] == "action":
@@ -508,7 +581,11 @@ def finish_run(workspace,run_id,status,summary=""):
             if step["type"]=="output" and e["status"]=="completed" and not e.get("output_sha256"):raise ValueError("Output not recorded")
             if e.get("output_sha256") and e["status"]=="completed":
                 path=safe_path(workspace,e["output_ref"])
-                if not path.is_file() or sha256_file(path)!=e["output_sha256"]:raise ValueError(f"Output missing or changed since completion: {e['output_ref']}")
+                if not path.is_file() or sha256_file(path) != e["output_sha256"]:
+                    reason = f"Output missing or changed since completion: {e['output_ref']}"
+                    if step["type"] == "output" and step["id"] in required_manifests:
+                        raise _report_rejection(workspace, events, latest, e, reason)
+                    raise ValueError(reason)
             if step["type"] == "output" and e["status"] == "completed" and declared_delivery_manifests(step):
                 if step["id"] not in required_manifests:
                     raise ValueError("Delivery gates require numeric verification")
@@ -516,52 +593,17 @@ def finish_run(workspace,run_id,status,summary=""):
                     key = "resolved_data_quality_manifests" if kind == "quality" else "resolved_evidence_manifests"
                     if step["id"] not in start.get(key, {}):
                         raise ValueError(f"Missing frozen {kind} manifest path; start a new run")
-            if step["type"]=="output" and e["status"]=="completed" and step["id"] in required_manifests:
-                manifest_rel=required_manifests[step["id"]]
-                expected_output_rel=start["resolved_outputs"][step["id"]]
-                manifest_file=safe_path(workspace,manifest_rel)
-                if not manifest_file.is_file():
-                    raise ValueError(f"Missing required numeric check manifest for output {step['id']}: {manifest_rel}")
-                requirements = numeric_requirements.get(step["id"], {})
-                verdict = validate_report_manifest(
-                    workspace,
-                    manifest_rel,
-                    require_pinned_sources=True,
-                    expected_report_path=expected_output_rel,
-                    metrics_snapshot=metrics_snapshot,
-                    **requirements,
-                )
-                if not verdict["ok"]:
-                    raise ValueError(f"Numeric verification failed for output {step['id']} ({manifest_rel}): "+"; ".join(verdict["errors"]))
-                output_file=safe_path(workspace,expected_output_rel)
-                current_sha=sha256_file(output_file)
-                if current_sha!=e["output_sha256"] or verdict["report"]["sha256"]!=current_sha:
-                    raise ValueError(f"Output missing or changed since completion: {expected_output_rel}")
-                archive=safe_path(workspace,f".wbo/runs/{run_id}/numeric/{step['id']}.numeric.yaml")
-                archive.parent.mkdir(parents=True,exist_ok=True)
-                shutil.copy2(manifest_file,archive)
-                if sha256_file(archive)!=verdict["manifest_sha256"]:
-                    raise ValueError(f"Numeric manifest changed while archiving: {manifest_rel}")
-                numeric_verifications[step["id"]]={
-                    "manifest_path":manifest_rel,
-                    "manifest_snapshot_path":archive.relative_to(workspace).as_posix(),
-                    "manifest_sha256":verdict["manifest_sha256"],
-                    "report_path":expected_output_rel,
-                    "report_sha256":current_sha,
-                    "sources":verdict["sources"],
-                    "summary":verdict["summary"],
-                }
-                if metrics_sha is not None:
-                    numeric_verifications[step["id"]]["metrics_catalog_sha256"] = metrics_sha
-                if requirements:
-                    numeric_verifications[step["id"]]["required_metric_ids"] = requirements["required_metric_ids"]
-                if declared_delivery_manifests(step):
-                    delivery_verifications[step["id"]] = verify_delivery(
-                        workspace, run_id, step["id"], verdict,
-                        quality_path=start.get("resolved_data_quality_manifests", {}).get(step["id"]),
-                        evidence_path=start.get("resolved_evidence_manifests", {}).get(step["id"]),
-                        require_query_receipts=step.get("require_query_receipts") is True,
-                    )
+            sid = step["id"]
+            if step["type"] == "output" and e["status"] == "completed" and sid in required_manifests:
+                try:
+                    receipt, delivery = _check_report_output(
+                        workspace, start, step, e, required_manifests[sid], metrics_snapshot, metrics_sha)
+                except ValueError as exc:
+                    raise _report_rejection(workspace, events, latest, e, str(exc)) from exc
+                numeric_verifications[sid] = receipt
+                if delivery:
+                    delivery_verifications[sid] = delivery
+        archive_verified_manifests(workspace, run_id, data["steps"], numeric_verifications, delivery_verifications)
     event={"at":_now(),"event":"run_finished","run_id":run_id,"status":status}
     if events[0].get("action_protocol"):
         event["action_protocol"] = events[0]["action_protocol"]

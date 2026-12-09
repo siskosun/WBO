@@ -66,3 +66,15 @@ Output steps may enable require_data_quality_check and data_quality_manifest, re
 At finish, WBO recomputes numeric checks against the run metric snapshot. Quality and numeric source sets must match by registered ID, version and table view (including Excel sheet or CSV/TSV parsing settings). Each declared numeric source must actually be used by a numeric check; declaring an unused table beside literal-only calculations is not sufficient. The evidence manifest must reference this run's numeric manifest and checked report, not another passing receipt. Required query receipts must refer to the matching quality source version. WBO archives the checked manifests, records their digests and rechecks file identities before recording completion. Failed gates leave the run unfinished.
 
 These are local checks, not an independent attestation environment. Same-user filesystem access, an unkeyed run log and locally authored declarations cannot establish sender identity, prevent deliberate rewriting of the whole workspace or certify business correctness. No human approvals, live business tests, model evaluations, external query verification, production writes or executable plugins are added.
+
+### Reading tables and locating evidence
+
+CSV and TSV readers keep records with explicit empty fields and skip empty physical lines. Malformed quoting is a parsing error. Excel data in a column beyond the last header is an error with a cell address. Integer identifiers keep their full precision. Encoding aliases such as `UTF_8_SIG` and `utf-8-sig` describe the same table view.
+
+Report checks exclude fenced code inside Markdown quotes and lists. A source locator that specifies a heading resolves to a unique heading in the registered extraction. A quote paired with that heading must occur in its section, including subsections. A quote on its own searches the pinned extraction. A current wiki claim with pending review on a supporting source fails the evidence check. Explicit historical claims retain their pinned sources and report the review status of those versions.
+
+### Correcting a rejected report
+
+If the report bytes still match the completed step, correct the manifests and retry `run finish`. If the report itself needs to change, use `run next` to see its step ID in `retryable_outputs`. Restart that output with `run step RUN_ID STEP_ID --status started`, correct the report and record it again with `--status completed`. The step history retains both attempts. Later steps must run again, including any required human approval. Earlier steps keep their completed results.
+
+The completion receipt gives the archive path and SHA-256 for each checked manifest. New archives use the step's position in the frozen workflow so labels that differ only by case can safely coexist. Readers should open the recorded `manifest_snapshot_path` for each receipt, including receipts from older runs.

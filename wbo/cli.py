@@ -112,17 +112,15 @@ def _write_utf8(text):
     stream = getattr(sys.stdout, "buffer", None)
     if stream is None:
         sys.stdout.write(text)
+        sys.stdout.flush()
     else:
         stream.write(text.encode("utf-8"))
         stream.flush()
 
 
-def _emit(value, *, utf8=False):
+def _emit(value):
     payload = json.dumps(value, ensure_ascii=False, indent=2)
-    if utf8:
-        _write_utf8(payload + "\n")
-    else:
-        print(payload)
+    _write_utf8(payload + "\n")
 def _compare_skills(builtin,installed):
     result=[]
     builtin_names={p.name for p in builtin.iterdir() if p.is_dir() and (p/"SKILL.md").is_file()}
@@ -183,12 +181,12 @@ def main(argv=None):
                 result = create_query_receipt(workspace, args.manifest, require_pin=args.require_pin)
             else:
                 result = validate_data_quality(workspace, args.manifest, require_query_receipts=args.require_query_receipts)
-            _emit(result, utf8=True)
+            _emit(result)
             return validation_exit_code(result)
         if args.command=="report":
             if args.report_command == "evidence-validate":
                 result = validate_report_evidence(workspace, args.manifest)
-                _emit(result, utf8=True)
+                _emit(result)
                 return validation_exit_code(result)
             result=validate_report_manifest(workspace,args.manifest,require_pinned_sources=args.require_pinned);_emit(result);return 0 if result["ok"] else 1
         if args.command=="metrics":
@@ -253,40 +251,40 @@ def main(argv=None):
                     if len(args.input_ref)!=1 or len(path_inputs)!=1 or path_inputs[0] in inputs:raise ValueError("Use -i KEY=VALUE for declared inputs")
                     inputs[path_inputs[0]]=args.input_ref[0]
                 result = start_run(workspace, args.workflow, inputs)
-                _emit(result, utf8=bool(result.get("action_protocol") or result.get("resolved_data_quality_manifests") or result.get("resolved_evidence_manifests") or result.get("delivery_verifications")))
+                _emit(result)
                 return 0
             if args.run_command == "step":
                 result = record_step(workspace, args.run_id, args.step_id, args.status, args.summary, args.output_ref)
-                _emit(result, utf8=bool(result.get("action_protocol") or result.get("resolved_data_quality_manifests") or result.get("resolved_evidence_manifests") or result.get("delivery_verifications")))
+                _emit(result)
                 return 0
             if args.run_command == "next":
                 result = next_run_step(workspace, args.run_id)
-                _emit(result, utf8=True)
+                _emit(result)
                 return 1 if result["state"] == "blocked" else 0
             if args.run_command == "result":
                 result = record_action_result(
                     workspace, args.run_id, args.step_id, args.attempt, args.status,
                     args.summary, args.tool_receipt,
                 )
-                _emit(result, utf8=True)
+                _emit(result)
                 return 0 if result["outcome"] == "accepted" else 1
             if args.run_command=="approve":_emit(approve_step(workspace,args.run_id,args.step_id,args.actor));return 0
             if args.run_command in {"show", "resume"}:
                 result = show_run(workspace, args.run_id)
-                _emit(result, utf8=bool(result.get("action_protocol") or result.get("resolved_data_quality_manifests") or result.get("resolved_evidence_manifests") or result.get("delivery_verifications")))
+                _emit(result)
                 return 0
             if args.run_command == "finish":
                 result = finish_run(workspace, args.run_id, args.status, args.summary)
-                _emit(result, utf8=bool(result.get("action_protocol") or result.get("resolved_data_quality_manifests") or result.get("resolved_evidence_manifests") or result.get("delivery_verifications")))
+                _emit(result)
                 return 0
             if args.run_command=="anchor":_emit(anchor_runs(workspace));return 0
             result = list_runs(workspace)
-            _emit(result, utf8=any(item["events"][0].get("action_protocol") for item in result))
+            _emit(result)
             return 0
     except Exception as exc:
         if args.command == "data" or (args.command == "report" and args.report_command == "evidence-validate"):
             result = validation_error(result_base(args.manifest), "COMMAND_ERROR", exc)
-            _emit(result, utf8=True)
+            _emit(result)
             return 2
         print(f"wbo: {exc}",file=sys.stderr);return 2
     return 2

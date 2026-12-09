@@ -1,5 +1,6 @@
 """Delimited table reading shared by report checks and action artifacts."""
 
+import codecs
 import csv
 import re
 from datetime import date, datetime
@@ -12,14 +13,26 @@ from .util import safe_path, sha256_file
 MAX_FILE_BYTES = 100 * 1024 * 1024
 
 
+def _canonical_encoding(encoding):
+    if not isinstance(encoding, str) or not encoding.strip():
+        raise ValueError("CSV encoding must be a non-empty string")
+    try:
+        return codecs.lookup(encoding.strip()).name
+    except LookupError:
+        raise ValueError(f"Unsupported CSV encoding: {encoding!r}") from None
+
+
 def read_delimited_table(path, *, encoding="utf-8-sig", delimiter=",", strict=False):
-    if not isinstance(encoding, str) or not isinstance(delimiter, str) or len(delimiter) != 1:
+    if not isinstance(delimiter, str) or len(delimiter) != 1:
         raise ValueError(f"Invalid CSV encoding or delimiter for {path.name}")
+    encoding = _canonical_encoding(encoding)
 
     with path.open("r", encoding=encoding, newline="") as handle:
-        reader = csv.reader(handle, delimiter=delimiter, strict=strict)
+        reader = csv.reader(handle, delimiter=delimiter, strict=True)
         try:
             headers = next(reader)
+        except csv.Error as exc:
+            raise ValueError(f"Malformed delimited source {path.name}: {exc}") from None
         except StopIteration:
             raise ValueError(f"Source file is empty: {path.name}") from None
         if not strict:
@@ -28,12 +41,17 @@ def read_delimited_table(path, *, encoding="utf-8-sig", delimiter=",", strict=Fa
             raise ValueError(f"Source has empty or duplicate column names: {path.name}")
 
         rows = []
-        for line_number, values in enumerate(reader, start=2):
-            if not values or (not strict and all(not item.strip() for item in values)):
-                continue
-            if len(values) != len(headers):
-                raise ValueError(f"Row {line_number} has {len(values)} fields; expected {len(headers)}")
-            rows.append(dict(zip(headers, values)))
+        try:
+            for line_number, values in enumerate(reader, start=2):
+                # csv.reader returns [] for a physically blank line. A delimiter-only
+                # record has the declared number of empty fields and remains evidence.
+                if not values:
+                    continue
+                if len(values) != len(headers):
+                    raise ValueError(f"Row {line_number} has {len(values)} fields; expected {len(headers)}")
+                rows.append(dict(zip(headers, values)))
+        except csv.Error as exc:
+            raise ValueError(f"Malformed delimited source {path.name}: {exc}") from None
 
     return headers, rows
 
@@ -43,9 +61,17 @@ def filter_text(value):
         return ""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, (int, float, Decimal)):
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, (float, Decimal)):
         try:
-            return format(Decimal(str(value)).normalize(), "f")
+            number = Decimal(str(value))
+            if not number.is_finite():
+                return str(value).strip()
+            rendered = format(number, "f")
+            if "." in rendered:
+                rendered = rendered.rstrip("0").rstrip(".")
+            return "0" if rendered in {"", "-0"} else rendered
         except InvalidOperation:
             pass
     if isinstance(value, (date, datetime)):
@@ -65,6 +91,7 @@ def read_table(path, config):
     if suffix in {".xlsx", ".xlsm"}:
         try:
             from openpyxl import load_workbook
+            from openpyxl.utils import get_column_letter
         except ImportError:
             raise RuntimeError('Reading Excel sources requires: pip install "wanba-business-os[extract]"') from None
         workbook = load_workbook(path, read_only=True, data_only=True)
@@ -90,7 +117,15 @@ def read_table(path, config):
                 raise ValueError(f"Worksheet has empty or duplicate column names: {path.name}:{sheet.title}")
             rows = []
             for row_number, values in enumerate(iterator, start=2):
-                values = list(values[:len(headers)])
+                values = list(values)
+                overflow = values[len(headers):]
+                for column_number, item in enumerate(overflow, start=len(headers) + 1):
+                    if item is not None and str(item).strip():
+                        cell = f"{get_column_letter(column_number)}{row_number}"
+                        raise ValueError(
+                            f"Worksheet has data outside declared header columns at {path.name}:{sheet.title}!{cell}"
+                        )
+                values = values[:len(headers)]
                 if not values or all(item is None or str(item).strip() == "" for item in values):
                     continue
                 values.extend([None] * (len(headers) - len(values)))
@@ -106,7 +141,7 @@ def table_view(path, config):
     """Describe the actual parsing options, not just the file's identity."""
     suffix = path.suffix.lower()
     if suffix in {".csv", ".tsv"}:
-        return {"format": suffix[1:], "encoding": config.get("encoding", "utf-8-sig"),
+        return {"format": suffix[1:], "encoding": _canonical_encoding(config.get("encoding", "utf-8-sig")),
                 "delimiter": config.get("delimiter", "\t" if suffix == ".tsv" else ",")}
     return {"format": suffix[1:], "sheet": config.get("sheet")}
 
