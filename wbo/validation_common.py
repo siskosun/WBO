@@ -9,6 +9,7 @@ import yaml
 
 from .source_registry import find_source, find_version, load_registry, verify_version
 from .util import safe_path, sha256_file
+from .report_text import markdown_source_map
 
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 MAX_FILE_BYTES = 100 * 1024 * 1024
@@ -101,20 +102,64 @@ def normalize_text(value):
     return " ".join(value.split())
 
 
-def source_locator(workspace, source_id, version, locator):
+class LocatorMismatch(ValueError):
+    def __init__(self, field, message):
+        self.field = field
+        super().__init__(f"Source locator {field} {message}")
+
+
+def _heading_matches(heading, requested):
+    level, title = heading["level"], normalize_text(heading["title"])
+    normalized = normalize_text(requested)
+    return normalized == title or normalized == normalize_text("#" * level + " " + title)
+
+
+def _locator_content(content, locator):
+    heading = locator.get("raw_heading")
+    if heading is None:
+        # Quote-only locators intentionally retain the original raw-extraction
+        # contract.  Generated tables and quoted code are legitimate source
+        # excerpts when no document section was declared.
+        return content
+
+    source_map = markdown_source_map(content)
+    lines = source_map["lines"]
+    requested = text(heading, "raw_heading")
+    headings = [value for value in source_map["headings"] if _heading_matches(value, requested)]
+    if not headings:
+        raise LocatorMismatch("raw_heading", "does not match an actual Markdown heading")
+    if len(headings) != 1:
+        raise LocatorMismatch("raw_heading", "matches multiple Markdown headings")
+    target = headings[0]
+    end = None
+    for candidate in source_map["headings"]:
+        if candidate["line"] > target["line"] and candidate["level"] <= target["level"]:
+            end = candidate["line"]
+            break
+    return "\n".join(line for line_number, line in lines
+                     if line_number >= target["content_start"] and (end is None or line_number < end))
+
+
+def check_locator_text(content, locator):
     fields(locator, optional=("raw_heading", "quote"), label="source locator")
     if not locator:
         raise ValueError("Source locator requires raw_heading or quote")
+    for field, value in locator.items():
+        text(value, field)
+    located = _locator_content(content, locator)
+    quote = locator.get("quote")
+    if quote is not None and normalize_text(quote) not in normalize_text(located):
+        raise LocatorMismatch("quote", "does not match the selected extraction section")
+
+
+def source_locator(workspace, source_id, version, locator):
     record = registered_version(workspace, source_id, version)
     raw_path = record.get("raw_path")
     if raw_path not in record.get("raw_sha256", {}):
         raise ValueError("Source version has no registered primary extraction")
     raw = workspace_file(workspace, raw_path)
     before = sha256_file(raw)
-    content = normalize_text(raw.read_text(encoding="utf-8"))
-    for field, value in locator.items():
-        if normalize_text(text(value, field)) not in content:
-            raise ValueError(f"Source locator {field} does not match extraction")
+    check_locator_text(raw.read_text(encoding="utf-8"), locator)
     if sha256_file(raw) != before or before != record["raw_sha256"][raw_path]:
         raise ValueError("Source extraction changed during verification")
     return {"source_id": source_id, "version": digest(version, "version"),

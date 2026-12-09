@@ -7,6 +7,9 @@
 - Add report evidence manifests linking visible conclusions to passing numeric checks, registered source locators or pinned wiki claims.
 - Freeze quality/evidence manifest paths at run start, require identical registered source versions and table interpretations at delivery, and archive verified manifests. Existing numeric-only workflows remain supported.
 - Add synthetic media buying regression scenarios, Agent templates and a joined workflow example.
+- Fix table completeness, long identifiers, equivalent CSV encodings, Markdown code exclusion, section-scoped citations and wiki claim freshness during report verification.
+- Archive verified manifests together using portable step ordinals. Allow a rejected report to be corrected in the same run with an explicit output retry and fresh downstream checks.
+- Emit CLI JSON as UTF-8 and show the Feishu registration helper and individual verification commands in `wbo guide`.
 
 ## 0.5.1
 

@@ -8,9 +8,10 @@ import yaml
 
 from .report_numeric import validate_report_manifest
 from .report_text import extract_report_blocks
+from .review import reference_review_state
 from .source_registry import load_registry, verify_reference
 from .util import safe_path, sha256_file
-from .validation_common import (ManifestLoader, digest, error, fields, ident, normalize_text,
+from .validation_common import (LocatorMismatch, ManifestLoader, digest, error, fields, ident, normalize_text,
                                 read_manifest, result_base, source_locator, text, workspace_file)
 
 class EvidenceMismatch(ValueError):
@@ -33,7 +34,8 @@ def _wiki_claim(workspace, item):
     expected = digest(item["note_sha256"], "note_sha256")
     if sha256_file(note) != expected:
         raise EvidenceMismatch("Wiki claim note hash mismatch")
-    match = FRONTMATTER.match(note.read_text(encoding="utf-8"))
+    note_text = note.read_text(encoding="utf-8")
+    match = FRONTMATTER.match(note_text)
     if not match:
         raise ValueError("Wiki claim note has no frontmatter")
     data = yaml.load(match.group(1), Loader=ManifestLoader)
@@ -50,27 +52,49 @@ def _wiki_claim(workspace, item):
     refs = data.get("sources")
     if not isinstance(refs, list):
         raise ValueError("Wiki note has no source references")
-    declared = {(ref.get("id"), ref.get("version")) for ref in refs if isinstance(ref, dict)
-                and isinstance(ref.get("id"), str) and isinstance(ref.get("version"), str)}
     if not isinstance(claim.get("evidence"), list) or not claim["evidence"]:
         raise ValueError("Wiki claim has no source evidence")
     registry = load_registry(workspace)
+    declared = {}
     for ref in refs:
         if not isinstance(ref, dict):
             raise ValueError("Invalid wiki note source reference")
-        _, errors = verify_reference(registry, ref)
+        source, errors = verify_reference(registry, ref)
         if errors:
-            raise ValueError("Wiki claim source reference is invalid: " + "; ".join(errors))
+            raise ValueError("Wiki note source reference is invalid: " + "; ".join(errors))
+        declared[(ref["id"], ref["version"])] = source
     evidence = []
+    review_states = []
+    body = note_text[match.end():]
     for entry in claim["evidence"]:
-        if not isinstance(entry, dict) or (entry.get("source_id"), entry.get("version")) not in declared:
+        if not isinstance(entry, dict):
+            raise ValueError("Wiki claim evidence must be a mapping")
+        reference_key = (entry.get("source_id"), entry.get("version"))
+        if reference_key not in declared:
             raise ValueError("Wiki claim evidence must match a declared note source")
         evidence.append(source_locator(workspace, entry["source_id"], entry["version"], entry.get("locator")))
+        source = declared[reference_key]
+        review_states.append({"source_id": source["source_id"], "version": entry["version"],
+                              "latest_version": source["latest_version"],
+                              "state": reference_review_state(source, entry["version"], data.get("source_reviews"), body)})
+    declared_status = claim["status"]
+    pending = next((item for item in review_states if item["state"] == "pending_review"), None)
+    if declared_status == "current" and pending:
+        raise EvidenceMismatch(
+            "Wiki claim is pending review for "
+            f"{pending['source_id']} {pending['version'][:12]} -> {pending['latest_version'][:12]}"
+        )
+    effective_status = (
+        "historical"
+        if declared_status == "historical" or any(item["state"] == "historical_acknowledged" for item in review_states)
+        else "current"
+    )
     if sha256_file(note) != expected:
         raise EvidenceMismatch("Wiki claim note changed during validation")
     return {"type": "wiki_claim", "note_path": note.relative_to(workspace).as_posix(),
-            "note_sha256": expected, "claim_id": claim_id, "claim_status": claim["status"],
-            "sources": evidence}
+            "note_sha256": expected, "claim_id": claim_id, "claim_status": effective_status,
+            "declared_claim_status": declared_status,
+            "source_review_states": review_states, "sources": evidence}
 
 
 def _report_config(config):
@@ -184,7 +208,7 @@ def validate_report_evidence(workspace, manifest_path, *, expected_report_path=N
                 raise EvidenceMismatch("Numeric source changed during evidence verification")
         result.update(ok=True, status="passed")
         return result
-    except EvidenceMismatch as exc:
+    except (EvidenceMismatch, LocatorMismatch) as exc:
         result["status"] = "failed"
         result["errors"].append({"code": "EVIDENCE_MISMATCH", "message": str(exc)})
         return result

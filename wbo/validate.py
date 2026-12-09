@@ -9,7 +9,8 @@ from .review import list_reviews
 import yaml
 from . import __version__
 from .workspace import builtin_skills
-from .util import sha256_file,safe_path
+from .util import safe_path
+from .validation_common import LocatorMismatch, check_locator_text
 WIKILINK=re.compile(r"\[\[[^\]]+\]\]")
 FENCED_BACKTICKS=re.compile(r"(?ms)^\x60{3,}.*?^\x60{3,}[ \t]*$")
 FENCED_TILDES=re.compile(r"(?ms)^~~~.*?^~~~[ \t]*$")
@@ -38,9 +39,6 @@ def _skill_drift(workspace):
         if _tree_hashes(source)!=_tree_hashes(target):
             warnings.append({'path':f'skills/{source.name}','message':'Built-in Skill differs from the installed package; run wbo skills check/update and wbo skills export --sync'})
     return warnings
-def _normalized_locator(value):
-    return re.sub(r'\s+',' ',value).strip()
-
 def _validate_claims(workspace,path,data,registry,claims_by_id,supersedes,errors):
     claims=data.get('claims')
     if claims is None:return
@@ -97,21 +95,20 @@ def _validate_claims(workspace,path,data,registry,claims_by_id,supersedes,errors
                 value=locator.get(field)
                 if value is None:continue
                 if not isinstance(value,str) or not value.strip():errors.append({'path':relative,'message':elabel+' locator.'+field+' must be non-empty text'})
-                else:anchors.append((field,_normalized_locator(value)))
+                else:anchors.append(field)
             if not anchors:errors.append({'path':relative,'message':elabel+' requires locator.raw_heading or locator.quote'});continue
-            raw_path=version.get('raw_path')
-            raw_hashes=version.get('raw_sha256',{})
-            if not isinstance(raw_path,str) or not isinstance(raw_hashes,dict) or raw_path not in raw_hashes:
-                errors.append({'path':relative,'message':elabel+' source version has no registered primary extraction snapshot'});continue
+            raw_path = version.get("raw_path")
+            raw_hashes = version.get("raw_sha256")
+            if not isinstance(raw_path, str) or not isinstance(raw_hashes, dict) or raw_path not in raw_hashes:
+                errors.append({"path": relative, "message": elabel + " source version has no registered primary extraction snapshot"})
+                continue
             try:
-                snapshot=safe_path(workspace,raw_path)
-                if not snapshot.is_file():raise ValueError('snapshot file is missing')
-                snapshot_text=_normalized_locator(snapshot.read_text(encoding='utf-8',errors='replace'))
+                snapshot = safe_path(workspace, raw_path).read_text(encoding="utf-8")
+                check_locator_text(snapshot, locator)
+            except LocatorMismatch as exc:
+                errors.append({"path": relative, "message": f"{elabel} locator.{exc.field} does not match the registered extraction snapshot: {exc}"})
             except (OSError,ValueError) as exc:
-                errors.append({'path':relative,'message':elabel+' cannot read extraction snapshot: '+str(exc)});continue
-            for field,anchor in anchors:
-                if anchor not in snapshot_text:
-                    errors.append({'path':relative,'message':elabel+' locator.'+field+' does not match the registered extraction snapshot'})
+                errors.append({'path':relative,'message':elabel+' cannot read extraction snapshot: '+str(exc)})
 
 def validate_workspace(workspace,check_secrets=False,deep=False):
     errors=[];warnings=[];skills=workspace/"skills";claims_by_id={};supersedes=[]

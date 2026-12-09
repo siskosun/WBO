@@ -138,6 +138,10 @@ Agent 更新插件源文件后先提升版本，可用 `plugin install --no-acti
 
 ## 数据质量与报告证据联合校验
 
+可以把下面的交付要求发给 Agent。
+
+> 请在 <工作区> 按 <报告工作流> 交付 <报告>。先用 `wbo guide` 找到登记和核验入口，检查源表的行数与主键，复算金额，并核对每条结论引用的章节和来源版本。交付后返回运行 ID，以及每份验收清单的归档路径和 SHA-256。
+
 使用工作区中的 `templates/data-quality-check.yaml`、`templates/query-receipt.yaml` 和 `templates/report-evidence.yaml`。质量检查与数字检查必须绑定同一来源 ID、版本和解析方式；Excel 必须使用相同工作表。质量检查只核验导出数据中实际存在的字段、空值、重复、范围、维度组合和日期覆盖，不推断数仓实际分区是否完整。跨来源计算继续使用原有数值校验。
 
     wbo data receipt report-checks/query.receipt.yaml -w WORKSPACE
@@ -148,3 +152,11 @@ Agent 更新插件源文件后先提升版本，可用 `plugin install --no-acti
 按 run start 返回的 resolved_outputs、resolved_numeric_manifests、resolved_data_quality_manifests、resolved_evidence_manifests 填写对应文件，也可用 run next 查询。回执初次计算 SQL 哈希后应固定 sql_sha256；工作流要求回执时，每个质量来源必须关联相同版本的结果。必需检查失败时，run finish 不得将运行标记为 completed。新命令输出 UTF-8 JSON；退出码 0 表示通过、1 表示声明的规则不匹配、2 表示配置或执行错误。
 
 SQL 参数、Job ID、来源表、分区和提取时间仍是 Agent 自报。WBO 核验本地文件及引用关系，不证明 SQL 实际执行，也不判断业务归因是否成立。证据清单支持数值检查 ID、原始来源引用和固定版本的 Wiki Claim。真实数据、SQL 和回执只留在私有工作区。详见 [联合交付校验规范](delivery-verification.md)。
+
+**验收被拦截时**，只改清单即可解决的问题可以在原运行重新执行 `wbo run finish`。如果成稿本身要改，例如金额应从 110 更正为 100，可以给 Agent 下面的指令。
+
+> 继续运行 <run_id>。先用 `wbo run next` 读取 `retryable_outputs`，对被拒的报告步骤执行 `wbo run step <run_id> <步骤ID> --status started`。改好成稿后，把 `--status` 改为 `completed`，登记新版本，再依次完成需要重做的后续步骤并交付。如遇人工审批，让我在自己的终端确认。
+
+这会保留上游取数结果和旧版登记记录。如果在旧版 WBO 中已经修改成稿，升级后先执行一次 `run finish`，就能看到可重试的输出步骤。每份报告的数值、质量、查询回执和结论证据都能按完成回执中的 `manifest_snapshot_path` 和 `manifest_sha256` 独立核对。
+
+**准备输入时**，CSV 中单独一行逗号代表一条有两个空字段的记录，空物理行会跳过。Excel 有数据的列需要表头。来源标题和引文同时填写时，引文必须在该标题对应章节内。支持结论的来源有新版本时，当前结论需重新核对。显式标记为历史的结论仍可引用已登记的版本。

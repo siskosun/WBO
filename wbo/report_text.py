@@ -3,15 +3,16 @@ from __future__ import annotations
 
 import re
 import yaml
+from markdown_it import MarkdownIt
 from .tabular import filter_text
 
 _MARKDOWN_FRONTMATTER = re.compile(
     r"\A---[ \t]*\r?\n(.*?)^(?:---|\.\.\.)[ \t]*(?:\r?\n|\Z)", re.MULTILINE | re.DOTALL
 )
-_MARKDOWN_FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+_MARKDOWN = MarkdownIt("commonmark")
 
 
-def _markdown_blocks(text):
+def _markdown_body(text):
     frontmatter = _MARKDOWN_FRONTMATTER.match(text)
     if frontmatter:
         try:
@@ -19,37 +20,61 @@ def _markdown_blocks(text):
         except yaml.YAMLError:
             metadata = None
         if isinstance(metadata, dict):
-            text = text[frontmatter.end():]
+            return text[frontmatter.end():]
+    return text
 
-    blocks = []
-    fence = None
+
+def _strip_comments(lines, prose_indexes):
+    """Remove HTML comments after CommonMark has selected prose source lines."""
+    visible = []
     in_comment = False
-    for line in text.splitlines():
-        marker = _MARKDOWN_FENCE.match(line)
-        if fence is not None:
-            if (
-                marker and marker[1][0] == fence[0]
-                and len(marker[1]) >= len(fence) and not marker[2].strip()
-            ):
-                fence = None
+    for index, line in enumerate(lines):
+        if index not in prose_indexes:
             continue
-        if not in_comment and marker and (marker[1][0] == "~" or "`" not in marker[2]):
-            fence = marker[1]
-            continue
-
-        visible = []
-        while line:
+        parts = []
+        remaining = line
+        while remaining:
             if in_comment:
-                _, end, line = line.partition("-->")
+                _, end, remaining = remaining.partition("-->")
                 in_comment = not end
             else:
-                before, start, line = line.partition("<!--")
-                visible.append(before)
+                before, start, remaining = remaining.partition("<!--")
+                parts.append(before)
                 in_comment = bool(start)
-        visible_line = "".join(visible)
-        if visible_line.strip():
-            blocks.append(visible_line)
-    return blocks
+        value = "".join(parts)
+        if value.strip():
+            visible.append((index, value))
+    return visible
+
+
+def markdown_source_map(text):
+    """Map visible Markdown source lines and parsed headings to their locations.
+
+    CommonMark owns container and fence boundaries.  The raw source spelling is
+    retained for visible lines so report matching keeps its established contract.
+    """
+    lines = _markdown_body(text).splitlines()
+    tokens = _MARKDOWN.parse("\n".join(lines))
+    prose_indexes = set()
+    headings = []
+    for position, token in enumerate(tokens):
+        if token.map and (token.type == "inline"
+                          or (token.type == "html_block" and token.content.lstrip().startswith("<!--"))):
+            prose_indexes.update(range(token.map[0], token.map[1]))
+        if token.type == "heading_open" and token.map and position + 1 < len(tokens):
+            inline = tokens[position + 1]
+            if inline.type == "inline":
+                headings.append({
+                    "line": token.map[0],
+                    "content_start": token.map[1],
+                    "level": int(token.tag[1:]),
+                    "title": inline.content,
+                })
+    return {"lines": _strip_comments(lines, prose_indexes), "headings": headings}
+
+
+def _markdown_blocks(text):
+    return [line for _, line in markdown_source_map(text)["lines"]]
 
 
 def _docx_table_blocks(table):
