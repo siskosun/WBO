@@ -11,6 +11,11 @@
 - Archive verified manifests together using portable step ordinals. Allow a rejected report to be corrected in the same run with an explicit output retry and fresh downstream checks.
 - Emit CLI JSON as UTF-8 and show the Feishu registration helper and individual verification commands in `wbo guide`.
 
+## 0.5.2
+
+- Let workflow outputs require a JSON object with typed fields and bind review artifacts to a completed output's path and SHA-256.
+- Apply both checks to the organizational learning plugin before approval.
+
 ## 0.5.1
 
 - Add `wbo plugin init <destination> --id <plugin_id>` to scaffold ready-to-validate declarative department and baseline plugin repositories outside workspaces and the public checkout.

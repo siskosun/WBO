@@ -1,0 +1,16 @@
+# Never commit private company material or task outputs to this plugin package.
+*.csv
+*.tsv
+*.xlsx
+*.xls
+*.parquet
+*.docx
+*.pptx
+*.pdf
+*.sqlite
+*.db
+.env
+.env.*
+__pycache__/
+*.pyc
+.DS_Store

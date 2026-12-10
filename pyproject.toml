@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wanba-business-os"
-version = "0.5.1"
+version = "0.5.2"
 description = "A local-first, skill-based workspace for durable knowledge, Skills, and Workflows."
 requires-python = ">=3.10"
 dependencies = ["PyYAML>=6.0", "markdown-it-py>=3,<5"]

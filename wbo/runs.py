@@ -11,7 +11,7 @@ from .plugins import disabled_plugin_ids, load_workspace_policy, lock_path, reso
 from .filesystem import ignore_platform_metadata
 from .report_numeric import validate_report_manifest
 from .delivery_checks import archive_verified_manifests, verify_delivery
-from .step_artifacts import action_input_names, artifact_issue, issue, publish_artifacts, stage_descriptors
+from .step_artifacts import action_input_names, artifact_issue, issue, json_output_sha256, publish_artifacts, stage_descriptors
 from .workflow import declared_delivery_manifests, declared_numeric_manifest, is_action_json_value, is_report_output, load_workflow, validate_workflow
 
 def _now():return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -334,6 +334,28 @@ def _action_arguments(workspace, start, step, latest):
     return args, dependencies
 
 
+def _action_output_receipts(workspace, start, step, latest):
+    receipts = {}
+    for artifact in step["artifacts"].values():
+        ref = artifact.get("checks", {}).get("output_ref")
+        if ref is None or ref["step"] in receipts:
+            continue
+        sid = ref["step"]
+        completed = latest.get(sid, {})
+        path_ref = start["resolved_outputs"].get(sid)
+        digest = completed.get("output_sha256")
+        if completed.get("status") != "completed" or not path_ref or completed.get("output_ref") != path_ref or not digest:
+            raise ActionInputError(issue("OUTPUT_UNAVAILABLE", f"Output {sid!r} has no recorded completion."))
+        try:
+            unchanged = sha256_file(safe_path(workspace, path_ref)) == digest
+        except (OSError, ValueError):
+            unchanged = False
+        if not unchanged:
+            raise ActionInputError(issue("OUTPUT_CHANGED", f"Recorded output {sid!r} is missing or changed."))
+        receipts[sid] = {"path": path_ref, "sha256": digest}
+    return receipts
+
+
 def _action_descriptor(run_id, step, args, started=None):
     attempt_index = started["attempt_index"] if started else None
     result = {
@@ -374,6 +396,8 @@ def next_run_step(workspace, run_id):
     if step["type"] == "output":
         sid = step["id"]
         result["output_path"] = start["resolved_outputs"][sid]
+        if "required_json_fields" in step:
+            result["required_json_fields"] = step["required_json_fields"]
         for field, key in (("numeric_manifest", "resolved_numeric_manifests"),
                            ("data_quality_manifest", "resolved_data_quality_manifests"),
                            ("evidence_manifest", "resolved_evidence_manifests")):
@@ -442,10 +466,14 @@ def record_action_result(workspace, run_id, step_id, attempt, status, summary=""
     else:
         try:
             _, dependencies = _action_arguments(workspace, start, step, latest)
+            output_receipts = _action_output_receipts(workspace, start, step, latest)
         except ActionInputError as exc:
             problems = [exc.problem]
         else:
-            artifacts, problems = publish_artifacts(workspace, run_id, step, last["attempt_index"], start["inputs"], dependencies)
+            artifacts, problems = publish_artifacts(
+                workspace, run_id, step, last["attempt_index"], start["inputs"], dependencies,
+                output_receipts=output_receipts,
+            )
     result = _action_reply(run_id, step_id, attempt, artifacts, problems)
     if tool_receipt:
         result["tool_receipt"] = tool_receipt
@@ -509,7 +537,11 @@ def record_step(workspace,run_id,step_id,status,summary="",output_ref=""):
     if output_ref:
         path=safe_path(workspace,output_ref);root=safe_path(workspace,"outputs")
         if not path.is_relative_to(root) or not path.is_file():raise ValueError("Output reference must be an existing file under outputs/")
-        event["output_ref"]=path.relative_to(workspace).as_posix();event["output_sha256"]=sha256_file(path)
+        event["output_ref"] = path.relative_to(workspace).as_posix()
+        if step["type"] == "output" and status == "completed" and "required_json_fields" in step:
+            event["output_sha256"] = json_output_sha256(path, step["required_json_fields"])
+        else:
+            event["output_sha256"] = sha256_file(path)
     return _append(workspace,event)
 
 

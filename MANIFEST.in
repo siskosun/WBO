@@ -3,6 +3,7 @@ recursive-include wbo *.py
 recursive-include skills *
 recursive-include templates *
 recursive-include examples *.yaml
+recursive-include examples/plugins *.md *.yaml *.yml *.json .gitignore .gitattributes
 recursive-include vendor/knowledge-compiler/scripts *
 include vendor/knowledge-compiler/LICENSE
 global-exclude .DS_Store

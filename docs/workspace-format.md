@@ -81,8 +81,12 @@ For example, provide a CSV with `2026-11,A,10` and `2026-11,B,15`. The JSON summ
 | Format | Supported checks |
 | --- | --- |
 | CSV | `required_columns`, `min_rows`, `unique_by`, and `column_equals`. A unique key with an empty component fails. `column_equals` uses exact text and accepts a text input or a text literal. CSV files may have a UTF-8 BOM. |
-| JSON | `required_fields`, `field_equals`, `source_refs`, and `artifact_refs`. The root is an object. Field types are `string`, `integer`, `number`, `boolean`, `object`, `array` and `null`. Equality checks accept scalar input or literal references and compare type and value. |
+| JSON | `required_fields`, `field_equals`, `source_refs`, `artifact_refs`, and `output_ref`. The root is an object. Field types are `string`, `integer`, `number`, `boolean`, `object`, `array` and `null`. Equality checks accept scalar input or literal references and compare type and value. |
 | References | `source_refs` names an array of registered source references with `id`, `version` and `resource`, plus optional `raw_resource`. `artifact_refs` names an array of `artifact_id` and `sha256` pairs. Each pair must match an accepted artifact explicitly declared in the current step's arguments. |
+
+A JSON artifact's `output_ref` check binds two fields to a completed output in this run. For example, `output_ref: {step: deliver_output, path_field: deliverable_path, sha256_field: deliverable_sha256}` compares both fields with the path and digest recorded by the earlier required output step. WBO rechecks the file digest when accepting the action result.
+
+An output path ending in `.json` can set `required_json_fields: {conclusion: string, evidence: array}`. WBO validates the UTF-8 JSON object and declared fields before recording the digest of the validated bytes. If validation fails, correct the file and submit completion again.
 
 Use `wbo run next` for the current step. A successful `wbo run step --status started` returns `attempt` and each `stage_path`. A later `run next` query returns the same paths for the active attempt. Create the stage directory as needed. Submit with `wbo run result <run_id> <step_id> --attempt <token> --status succeeded`. Use `--status failed` and `--summary` for a confirmed execution failure. An optional `--tool-receipt` records the host's tool receipt ID.
 

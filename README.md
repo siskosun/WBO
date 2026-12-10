@@ -1,6 +1,6 @@
 # Wanba Business OS (WBO)
 
-WBO 0.5.1 is a local-first workspace for retaining work knowledge, reusable Agent Skills, repeatable Workflows, authoritative business metrics, and declarative department plugins. It is designed for local workspaces and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
+WBO 0.5.2 is a local-first workspace for retaining work knowledge, reusable Agent Skills, repeatable Workflows, authoritative business metrics, and declarative department plugins. It is designed for local workspaces and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
 
 ## Quick start
 
@@ -111,6 +111,8 @@ Completion uses the metric catalog archived at run start, with its hash in the v
 ## Declarative plugins and workspace policy
 
 Scaffold a new plugin repository with `wbo plugin init <path> --id <dept_id>` (guided by the built-in `plugin-authoring` Skill) and install read-only versioned baseline (`layer: baseline`) or department (`layer: department`) plugins from independent repositories with `wbo plugin install <path>`. Snapshots are archived under `.wbo/plugins/<id>/<version>/` and locked with Merkle tree hashes in `manifests/plugins-lock.json`. An optional `manifests/workspace-policy.yaml` defines mandatory baseline plugins, allowed version ranges and mandatory numeric report checks. Declarative plugins export namespaced metrics, Skills (`<plugin_id>:<skill>`), Workflows (`<plugin_id>:<workflow.yaml>`) and templates without executing arbitrary plugin code inside WBO; external authorized CLIs remain independent and are checked only for presence via `requires_tools`.
+
+A reference implementation combining task-scoped context, pre-delivery decision review and evidence-backed learning is available in [examples/plugins/organizational-learning](examples/plugins/organizational-learning/README.md). Copy that plugin directory (from the repository or bundled WBO resources) to an independent location outside the WBO checkout and workspace before installing it. It includes qualitative decision-record and numeric-report workflows, isolated learning candidates, and versioned Skill references; see the plugin's Agent-first Chinese README.
 
 ## Workspace layout
 

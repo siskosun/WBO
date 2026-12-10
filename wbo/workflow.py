@@ -5,7 +5,7 @@ import yaml
 
 from .filesystem import is_platform_metadata
 from .metrics import METRIC_ID_RE
-from .step_artifacts import artifact_spec_errors
+from .step_artifacts import artifact_spec_errors, valid_json_fields
 from .util import safe_path
 
 ALLOWED={"skill","agent_task","user_approval","local_script","tool_call","output","action"}
@@ -89,7 +89,7 @@ def is_action_json_value(value):
         return False
 
 
-def _action_errors(step, input_types, earlier_actions):
+def _action_errors(step, input_types, earlier_actions, earlier_outputs):
     errors = []
     artifacts = step.get("artifacts")
     unexpected = set(step) - {"id", "type", "required", "executor", "args", "artifacts"}
@@ -146,7 +146,7 @@ def _action_errors(step, input_types, earlier_actions):
             errors.append("invalid artifact name")
             continue
         names.add(name)
-        errors.extend(f"artifact {name}: {error}" for error in artifact_spec_errors(spec, input_types))
+        errors.extend(f"artifact {name}: {error}" for error in artifact_spec_errors(spec, input_types, earlier_outputs))
     return errors, names
 
 
@@ -186,6 +186,7 @@ def validate_workflow(data,workspace=None,*,plugin_id=None,workspace_policy=None
     if not isinstance(steps,list) or not steps:return errors+["steps must be a non-empty list"]
     seen=set()
     earlier_actions = {}
+    earlier_outputs = set()
     for i,step in enumerate(steps,1):
         if not isinstance(step,dict):errors.append(f"Step {i} must be a mapping");continue
         sid=step.get("id");kind=step.get("type")
@@ -194,7 +195,7 @@ def validate_workflow(data,workspace=None,*,plugin_id=None,workspace_policy=None
         if not isinstance(kind,str) or kind not in ALLOWED:errors.append(f"Step {i} unsupported type: {kind}");continue
         if "required" in step and not isinstance(step["required"],bool):errors.append(f"Step {i} required must be boolean")
         if kind == "action":
-            action_errors, artifact_names = _action_errors(step, input_types, earlier_actions)
+            action_errors, artifact_names = _action_errors(step, input_types, earlier_actions, earlier_outputs)
             errors.extend(f"Step {i} {error}" for error in action_errors)
             if isinstance(sid, str):
                 earlier_actions[sid] = artifact_names
@@ -231,7 +232,15 @@ def validate_workflow(data,workspace=None,*,plugin_id=None,workspace_policy=None
         delivery_fields = {field for _, flag, name in DELIVERY_MANIFESTS for field in (flag, name)} | {"require_query_receipts"}
         if kind != "output" and delivery_fields.intersection(step):
             errors.append(f"Step {i} delivery manifest settings apply only to output steps")
+        if "required_json_fields" in step:
+            path = step.get("path")
+            if kind != "output" or not isinstance(path, str) or not path.lower().endswith(".json"):
+                errors.append(f"Step {i} required_json_fields requires a .json output")
+            if not valid_json_fields(step["required_json_fields"]):
+                errors.append(f"Step {i} required_json_fields must map JSON field names to supported types")
         if kind=="output":
+            if isinstance(sid, str) and step.get("required", True) is True:
+                earlier_outputs.add(sid)
             errors.extend(f"Step {i} output: {message}" for message in _delivery_errors(step, workspace))
             required_metric_ids = step.get("required_metric_ids", [])
             if not isinstance(required_metric_ids, list) or any(
