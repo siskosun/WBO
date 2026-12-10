@@ -1,7 +1,7 @@
 # 组织知识与学习插件
 
 WBO 插件 ID：organizational-learning  
-插件版本：0.1.0  
+插件版本：0.1.1  
 最低 WBO 版本：0.5.1  
 插件层级：department（可选安装，不是强制基线）
 
@@ -17,23 +17,17 @@ WBO 插件 ID：organizational-learning
 4. **保留人的独立判断。** AI 负责准备材料和提出质询；重大判断由人审阅。系统记录不等于员工已经理解业务。
 5. **控制使用成本。** 简单任务不运行完整流程；不建立新数据库、后台服务、全量索引或认知债务评分。
 
-## 2. 设计思路与研究来源
+## 2. 设计思路
 
-### 概念来源
+**上下文层（Context Layer）**：大模型需要理解企业特有的业务背景、指标口径、历史决策及已验证的经验，才能有效开展工作。这些知识应独立于具体模型和会话保存在 WBO 工作区中，由 Agent 按任务需要检索和加载。上下文的价值取决于相关性、准确性和适用性，而不取决于信息数量。
 
-- [Confluence for 12/6/26 — Context Layer 与 Intellectual Debt](https://craai.substack.com/p/confluence-for-12626)：提供了上下文层和认知债务的概念起点。这是设计启发，不作为实证结论。
+**认知债务（Intellectual Debt）**：AI 可以帮助人完成超出自身能力范围的任务，但交付了正确的成果，不代表使用者真正理解其依据和适用条件。如果组织长期依赖无法解释、验证或修正的 AI 产出，就可能积累认知债务。对重要判断，应保留证据、推理、关键假设和失效条件，让人能够审查、质疑和修正结论。
 
-### 相关研究
+**认知资产与组织学习**：一次工作只有在改变后续工作的方式时，才形成可复用的经验。成功的方法可以沉淀为 Skill 或 Workflow；能够确定性检查的错误应转化为校验规则；有条件成立的业务判断和未决问题应保存在知识库中。经验经过独立验证和人工复核后，才能成为正式规则。
 
-- Gloaguen et al. (2026), [Evaluating AGENTS.md: Are Repository-Level Context Files Helpful for Coding Agents?](https://openreview.net/forum?id=pLi3A8bscP), ICLR 2026 Workshop on Memory for LLM-Based Agentic Systems。研究发现，仓库级上下文文件在其代码任务评测中没有改善任务成功率，并使推理成本增加 20% 以上。适用范围是代码 Agent，不能直接外推到经营分析；本插件据此采用按需检索，而不是全量上下文。
-- Qiu et al. (2026), [LifeMem: Enabling Lifelong Experience Reuse for LLM Agents](https://aclanthology.org/2026.emnlp-main.1024/), EMNLP 2026。研究从任务轨迹中按工作流程提炼可复用 Skill，并在 10 个环境、超过 13,000 项任务上评估。本插件借鉴“经验转化为方法”的方向，不复刻其 Agent 记忆服务。
-- Tang et al. (2026), [From Memory to Skills: Evidence-Grounded Governance for Long-Horizon LLM Agents](https://aclanthology.org/2026.findings-emnlp.1637/), Findings of EMNLP 2026。研究强调可调用 Skill 应保留证据链接、适用边界、决策指导和验证规则。本插件据此要求候选规则附来源、适用条件和独立测试。
-- Wiles et al. (2026), [Generative AI and the temporary upskilling of knowledge workers](https://doi.org/10.1038/s41562-026-02566-6), Nature Human Behaviour。487 名管理咨询顾问参与随机对照实验；研究没有发现 AI 辅助组在脱离 AI 后获得相应技术知识的证据。研究作者包括 BCG 与 OpenAI 相关人员，论文披露了相应机构关系。结果支持区分“借助 AI 完成任务”与“人获得知识”，但不能证明所有 AI 使用都会产生认知债务。
-- Kewenig et al. (2026), [Metacognitive Scaffolds Create Productive Friction for AI-Assisted Knowledge Work](https://arxiv.org/abs/2610.30945), 预印本。297 名知识工作者、594 篇写作成果的实验发现，目标明确和任务拆解等思考支架改善了写作质量，并在短期迁移任务中保留部分效果；参与者同时觉得流程更费力。该研究尚属预印本，且任务是 AI 辅助写作。本插件只在重要任务中增加必要的思考环节，不将其强制用于日常工作。
+**适度的思考成本**：日常任务应尽量减少额外流程；涉及重大业务判断时，在任务开始前明确问题和证据要求，在交付前检验关键假设与替代解释，在完成后仅提炼有复用价值的经验。
 
-### 从研究到实现的边界
-
-这些研究支持的是设计方向，不是本插件在玩吧业务中已经有效的证明。尤其不能据此声称插件会自动提升员工能力、消除认知债务或保证经营结论正确。业务收益需要通过历史案例回放和真实任务对照验证。
+四个理念共同构成一个学习闭环：利用已有知识改善当前工作，在交付前减少重要错误，再将经过验证的新认知用于未来任务。插件的目标是改善组织知识的质量和复用效果，并保留人的独立判断能力，而不是建立另一套知识管理系统。实际效果仍需通过案例回放和真实任务验证。
 
 ## 3. 结构与运行方式
 
@@ -79,95 +73,91 @@ WBO 插件 ID：organizational-learning
 
 任何候选资产都不能因为 AI 提议就自动成为权威规则。至少应保留来源、适用条件、独立案例验证结果和人工确认记录。一次成功或失败不足以证明一条普遍规律。
 
-## 4. 安装
+## 4. 安装与更新
 
-### 前提
+默认由能够访问本机文件和终端的 Agent（如 Codex 或 Claude Code）完成安装，用户无需手动逐条执行命令。
 
-- WBO 0.5.1 或更高版本。
-- 已初始化的私有 WBO workspace。
-- 已安装并能调用 WBO CLI。
-- 一个支持 Agent Skills、能够读取 WBO workspace 并执行其 CLI 的 AI 客户端。
+将下面的提示词与本说明所在的仓库链接一起发给 Agent：
 
-### 将插件目录复制到独立位置
+```text
+请安装 WBO 的 organizational-learning（组织知识与学习）插件。
 
-本目录保存在 WBO 仓库的示例插件区。WBO 插件开发规范要求实际插件目录位于 WBO 源码仓库和 workspace 之外。请先复制，不要直接从源码仓库内安装。
+仓库：https://github.com/siskosun/WBO
+插件目录：examples/plugins/organizational-learning
+安装版本：以我提供的插件说明所在分支或提交为准；如果 main 已包含该插件，则可优先使用 main。
 
-Windows PowerShell：
+先确认本机的 WBO CLI（最低 0.5.1）、已有 WBO 工作区及当前 Agent 客户端，优先复用现有安装和私有工作区。如果找不到明确的工作区或存在多个无法判断的工作区，再询问我。
 
-    $pluginSource = (Resolve-Path ".\examples\plugins\organizational-learning").Path
-    $pluginDir = "C:\WBO-Plugins\organizational-learning"
-    $workspace = "C:\Wanba-Workspace"
+读取插件 README 和 WBO 的插件开发、安装规范。将完整插件目录复制到源码仓库和工作区之外的独立位置，保留已有版本；按当前版本安装插件。执行 wbo plugin check、wbo metrics validate、wbo workflows validate 和 wbo validate，检查实际结果。
 
-    New-Item -ItemType Directory -Force -Path (Split-Path $pluginDir) | Out-Null
-    Copy-Item -Recurse -Path $pluginSource -Destination $pluginDir
+为当前客户端导出本插件的三个 Skill。先预览差异，确认导出目标；不要覆盖其他工作区或用户修改过的 Skill。没有冲突时完成导出，必要时提示我重新加载客户端。
 
-    wbo plugin install $pluginDir -w $workspace
-    wbo plugin check -w $workspace
-    wbo workflows validate -w $workspace
-    wbo validate -w $workspace
+如果 WBO 未安装或版本不足，按 WBO 官方仓库的安装说明处理；不要擅自重置现有工作区。
 
-macOS / Linux：
+最后告知我实际安装版本、插件目录、工作区、三个 Skill 的调用名称及校验结果。遇到权限或环境限制时，明确说明未完成的步骤，不要声称安装成功。
+```
 
-    PLUGIN_DIR="$HOME/wbo-plugins/organizational-learning"
-    WORKSPACE="$HOME/Wanba-Workspace"
+安装或更新后，插件使用 WBO 的不可变版本快照。更新时请由 Agent 获取目标版本，复制到独立位置并重新安装、验证和导出；不要直接修改已安装的快照。
 
-    mkdir -p "$(dirname "$PLUGIN_DIR")"
-    cp -R /path/to/WBO/examples/plugins/organizational-learning "$PLUGIN_DIR"
+### 暂停使用或停用插件
 
-    wbo plugin install "$PLUGIN_DIR" -w "$WORKSPACE"
-    wbo plugin check -w "$WORKSPACE"
-    wbo workflows validate -w "$WORKSPACE"
-    wbo validate -w "$WORKSPACE"
+如仅希望当前任务不调用插件，直接告诉 Agent“本次不使用组织知识与学习插件”。如需停用，请使用以下提示词：
 
-将路径替换为实际位置。安装后，WBO 会把插件复制到 workspace 的版本化快照中；原始插件目录只用于后续版本更新。
+```text
+请在当前 WBO 工作区停用 organizational-learning 插件，核对实际状态，并按 WBO 的导出管理机制预览清理本插件的客户端 Skill。不要删除业务知识、报告、工作记录或其他插件，不要覆盖用户自行修改的 Skill。
+```
 
-### 导出 Skill 到 AI 客户端
+## 5. 如何使用
 
-先预览：
+安装后，直接向 Agent 描述任务即可。Agent 可根据任务性质选择是否使用插件；用户也可以明确指定使用其中一个 Skill 或完整流程。
 
-    wbo skills export --auto --sync --include-plugins -w "<WORKSPACE>"
+### 日常默认提示词
 
-检查目标目录和差异后，再应用：
+```text
+后续在这个 WBO 工作区开展业务工作时，请根据任务性质决定是否使用 organizational-learning 插件。
 
-    wbo skills export --auto --sync --include-plugins --apply -w "<WORKSPACE>"
+普通取数、简单计算、翻译、排版等任务不调用插件，仍遵循原有 WBO 校验要求。需要历史业务知识的专题分析，在任务前按需检索上下文；有重要判断时，在交付前检查证据、假设和替代解释；只有产生可复用的新认知或失败经验时，才在任务完成后提出沉淀建议。
 
-如果自动发现多个客户端目录，先通过 WBO_SKILLS_DIR 选择一个目标，或使用显式目标路径。客户端可能需要重新加载 Skill。
+重大经营判断使用完整学习工作流，保留必要的人工审阅。未经验证和授权，不得自动修改权威知识、指标契约、Skill 或 Workflow。
+```
 
-更新插件内容时，先修改独立插件目录中的文件并递增 plugin.yaml 的 version，再重新安装和验证。已安装的 id@version 快照不可原地修改。
+### 单项使用提示词
 
-## 5. 如何调用
+| 使用场景 | 可以直接发给 Agent 的提示词 |
+|---|---|
+| 任务前准备 | 为本次【任务】使用组织知识与学习插件的上下文准备能力。检索相关业务事实、指标口径、历史判断和已知错误，只加载会影响本次工作的资料，注明来源、适用条件和未决问题。 |
+| 交付前审查 | 使用组织知识与学习插件审查【报告或结论】。重点核对会改变决策的判断、证据、因果推理、关键假设和最强替代解释。修正已确认的问题，不作形式化质疑。 |
+| 任务后提炼 | 使用组织知识与学习插件复盘本次任务。仅提取有长期复用价值的新认知、失败经验或防错规则，检查是否与已有资产重复，给出具体的知识草稿或规则修改建议。未经独立验证和负责人确认，不要将其晋升为正式规则。 |
 
-### 单项调用
+### 重大任务完整流程提示词
 
-在已导出插件 Skill 的客户端中，按以下名称调用：
+```text
+请使用 WBO 的 organizational-learning 插件，运行完整的 learning-cycle 工作流，完成以下任务：
 
-| Skill | 调用名称 | 适用时机 |
-|---|---|---|
-| 上下文准备 | wbo-organizational-learning-context-prepare | 重要任务开始前 |
-| 判断质询 | wbo-organizational-learning-decision-challenge | 草稿形成、数据校验后，正式交付前 |
-| 经验提炼 | wbo-organizational-learning-learning-distill | 任务完成后，确实产生了可复用经验时 |
+【在此填写业务问题、分析范围、交付目标和必要约束】
 
-示例指令：
+先按需准备业务上下文，明确判断需要的证据；再开展分析并形成草稿。在交付前检查关键判断、替代解释和失效条件，执行适用的 WBO 数据、数值与证据校验，修正实质性问题。
 
-- “调用 wbo-organizational-learning-context-prepare，为本次买量留存归因准备必要的历史口径和已知问题。”
-- “调用 wbo-organizational-learning-decision-challenge，审查这份报告中会影响预算决策的结论。”
-- “调用 wbo-organizational-learning-learning-distill，检查本次研究是否产生了值得沉淀的新方法或防错规则。”
+需要人工审阅时，向我呈现关键结论、尚未解决的问题以及影响，并按 WBO 的规则告知我如何完成审批，不要代替我批准。
 
-### 完整工作流（L2）
+完成工作流及适用的交付校验后再正式交付。仅在有可复用经验时提炼候选知识、Skill、Workflow 或防错规则，并保留来源、适用范围、验证方案和人工确认要求。不要自动修改权威资产。
+```
 
-对战略归因、核心产品改版评估、重大预算配置等高影响任务，可运行完整工作流：
+### Agent 调用参考
 
-    wbo run start "organizational-learning:learning-cycle.yaml" -i "task_brief=本次任务的目标、范围和交付要求" -w "<WORKSPACE>"
+导出到客户端的 Skill 名称分别为：
 
-随后由 AI 客户端按 WBO 的 workflow-runner 规范执行步骤。工作流依次完成上下文准备、任务执行、交付前质询、人工审阅和经验提炼。
+- `wbo-organizational-learning-context-prepare`
+- `wbo-organizational-learning-decision-challenge`
+- `wbo-organizational-learning-learning-distill`
 
-人工审批必须由人通过独立可信终端执行 wbo run approve；AI 不得代替人批准。工作流记录步骤和审批，不会自动执行外部业务操作，也不代替客户端生成 Word、PPT 或其他最终交付文件。
+完整工作流为 `organizational-learning:learning-cycle.yaml`。Agent 负责使用 WBO CLI 和现有 workflow-runner 执行及记录步骤；用户无需记忆命令。
 
-对于包含数值的经营报告，仍须使用现有数值校验、数据质量和证据校验机制。通过认知质询不等于通过数值校验；来源链接通过也不等于结论在语义上正确。
+本插件的通用工作流不替代部门原有的报告交付流程。涉及数值的报告仍须运行相应的确定性校验，并核实其最终通过结果。人工审批必须由人通过独立可信终端完成，Agent 不得代替人批准。
 
 ## 6. 何时调用，何时不调用
 
-插件不具备自动识别所有用户任务并强制拦截的能力。是否调用由使用者或客户端工作流决定。不要为了“使用插件”而给每个任务增加步骤。
+插件不具备自动识别所有用户任务并强制拦截的能力。默认由 Agent 根据任务性质和用户指示决定是否调用，用户无需手动选择每一步。显式要求不调用时，应遵循用户要求，但不得跳过既有的强制校验。不要为了“使用插件”而给每个任务增加步骤。
 
 | 级别 | 任务示例 | 建议调用 |
 |---|---|---|
@@ -227,7 +217,7 @@ L0 不代表跳过已有的指标契约、数据质量和交付校验。它只�
 
 修正率和质询采纳率只能作为诊断线索，不能单独代表人的判断能力或插件效果。要检验人的独立理解，应让使用者在一段时间后独立解释一个新案例。
 
-## 9. 研究与测试边界
+## 9. 使用与验证边界
 
 本插件是 WBO 的声明式工作资产，不是自主学习 Agent、数据库、自动任务路由器或独立审计系统。它不保证召回完整，不保证知识绝对正确，也不保证 AI 能发现所有因果推理问题。
 
@@ -237,7 +227,7 @@ WBO 的哈希和交付校验验证声明范围内的文件身份、数值和证�
 
 ## 10. 维护
 
-- 插件包变更：递增 plugin.yaml 的版本号，再重新安装。
+- 插件包变更：让 Agent 获取目标版本，检查版本号、安装、验证并重新导出 Skill；禁止原地修改已安装的快照。
 - 工作区知识变更：使用 WBO 现有 wbo note new、wbo review list 和来源复核机制。
 - Skill / Workflow / 指标规则晋升：先出具差异、适用边界和回归案例，再经负责人确认。
 - 禁止把私有业务数据、报告、内部链接或凭据提交到公开 WBO 仓库。

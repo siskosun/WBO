@@ -1,7 +1,7 @@
 schema_version: 1
 id: organizational-learning
 name: "Organizational Knowledge and Learning"
-version: "0.1.0"
+version: "0.1.1"
 layer: department
 department: "cross-functional"
 description: "Task-scoped business context, pre-delivery decision challenge, and evidence-backed learning for WBO workspaces."

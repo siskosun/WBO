@@ -17,7 +17,7 @@ def test_organizational_learning_plugin_installs_and_validates(tmp_path):
 
     installed = install_plugin(workspace, plugin_dir)
     assert installed["id"] == "organizational-learning"
-    assert installed["active_version"] == "0.1.0"
+    assert installed["active_version"] == "0.1.1"
     assert validate_active_plugin_set(workspace)["ok"]
     assert validate_workspace(workspace)["ok"]
 
