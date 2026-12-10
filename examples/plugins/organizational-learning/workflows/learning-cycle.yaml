@@ -1,6 +1,6 @@
 id: learning-cycle
 name: "Organizational learning - qualitative decision record"
-version: "2.0.0"
+version: "2.0.1"
 description: "L2 qualitative decision record; not a route for numeric reports or bypassing report policy."
 inputs:
   - id: task_brief
@@ -49,12 +49,19 @@ steps:
     name: organizational-learning:decision-challenge
     task: >-
       Read the archived Skill and review the draft using actual evidence. Resolve blockers or mark failed
-      and preserve reasons. Save the review record in the private run work directory. Prepare the exact final
-      JSON decision record (scope, conclusion, evidence, alternatives, limitations and invalidation signals) at the resolved output path.
+      and preserve reasons. Save the review record in the private run work directory. Prepare the final JSON decision record at
+      the resolved output path using the output step's required_json_fields.
       Do not use a qualitative record to publish a numeric report or evade report policy.
   - id: deliver_output
     type: output
     path: outputs/organizational-learning/decision-record.json
+    required_json_fields:
+      scope: string
+      conclusion: string
+      evidence: array
+      alternatives: array
+      limitations: array
+      invalidation: array
   - id: review_gate
     type: action
     executor:
@@ -97,6 +104,10 @@ steps:
             numeric_preflight:
               literal: not_applicable
           artifact_refs: context_refs
+          output_ref:
+            step: deliver_output
+            path_field: deliverable_path
+            sha256_field: deliverable_sha256
   - id: human_review
     type: user_approval
     prompt: >-

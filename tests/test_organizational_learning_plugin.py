@@ -26,6 +26,14 @@ REFS = {
     "learning-distill": ("candidate-record.md", "rule-promotion.md", "replay-case.md", "replay-examples.md"),
 }
 BRIEF = "Review the decision using the available evidence."
+DECISION = {
+    "scope": "Qualitative synthetic decision",
+    "conclusion": "Keep the decision narrow",
+    "evidence": [],
+    "alternatives": [],
+    "limitations": ["No causal claim"],
+    "invalidation": [],
+}
 
 
 @pytest.fixture
@@ -34,7 +42,7 @@ def ws(tmp_path):
     init_workspace(workspace)
     installed = install_plugin(workspace, PACKAGE)
     assert installed["id"] == PID
-    assert installed["active_version"] == "0.2.0"
+    assert installed["active_version"] == "0.2.1"
     return workspace
 
 
@@ -175,10 +183,7 @@ def test_qualitative_run_hard_gates_and_hash(ws, monkeypatch):
     run = _start(ws)
     rid = run["run_id"]
     context = _context(ws, run)
-    output = _output(ws, run, json.dumps({
-        "scope": "Qualitative synthetic decision", "conclusion": "Keep the decision narrow",
-        "evidence": [], "alternatives": [], "limitations": ["No causal claim"], "invalidation": [],
-    }))
+    output = _output(ws, run, json.dumps(DECISION))
     blocked = _submit(ws, rid, "review_gate", "review", _review(context, output, blockers=1))
     assert blocked["outcome"] == "rejected"
     with pytest.raises(ValueError, match="Earlier workflow steps"):
@@ -201,7 +206,7 @@ def test_qualitative_run_hard_gates_and_hash(ws, monkeypatch):
     assert not (ws / ".wbo" / "learning-candidates").exists()
 
 
-def test_numeric_report_rejects_wrong_figures_and_requires_reapproval(ws, monkeypatch):
+def _register_sample(ws):
     source_path = ws / "inbox" / "sample.csv"
     source_path.write_text("item,amount\nA,12\nB,8\n", encoding="utf-8")
     ing = ingest_source(ws, source_path)
@@ -209,7 +214,75 @@ def test_numeric_report_rejects_wrong_figures_and_requires_reapproval(ws, monkey
     assert src is not None
     version = find_version(src, ing["source_sha256"])
     assert version is not None
-    refs = [reference(src, version)]
+    return ing, [reference(src, version)]
+
+
+@pytest.mark.parametrize("numeric", [False, True], ids=["qualitative", "numeric"])
+def test_review_requires_same_run_output_path_and_hash(ws, numeric):
+    run = _start(ws, numeric=numeric)
+    rid = run["run_id"]
+    context = _context(ws, run)
+    refs = _register_sample(ws)[1] if numeric else []
+    deliverable = "# Synthetic report\n\nTotal: 20 yuan\n" if numeric else json.dumps(DECISION)
+    output = _output(ws, run, deliverable)
+    review = _review(context, output, numeric, refs)
+    stale_values = {
+        "deliverable_path": "outputs/runs/another-run/older-draft.md",
+        "deliverable_sha256": hashlib.sha256(b"previous draft").hexdigest(),
+    }
+    for field, value in stale_values.items():
+        rejected = _submit(ws, rid, "review_gate", "review", {**review, field: value})
+        assert rejected["outcome"] == "rejected"
+        assert not rejected["artifacts"]
+        assert [(item["code"], item["field"]) for item in rejected["issues"]] == [
+            ("OUTPUT_REF_MISMATCH", field),
+        ]
+        with pytest.raises(ValueError, match="Earlier workflow steps"):
+            runs.record_step(ws, rid, "human_review", "started")
+
+    path = ws / output["output_ref"]
+    original = path.read_bytes()
+    path.write_bytes(original + b"\n")
+    rejected = _submit(ws, rid, "review_gate", "review", review)
+    assert rejected["outcome"] == "rejected"
+    assert rejected["issues"][0]["code"] == "OUTPUT_CHANGED"
+    path.write_bytes(original)
+    assert _submit(ws, rid, "review_gate", "review", review)["outcome"] == "accepted"
+    assert runs.next_run_step(ws, rid)["step_id"] == "human_review"
+
+
+@pytest.mark.parametrize(("payload", "problem"), [
+    ('{"scope":', "Invalid JSON output"),
+    ("[]", "root must be an object"),
+    (json.dumps({key: value for key, value in DECISION.items() if key != "conclusion"}), "conclusion"),
+    (json.dumps({**DECISION, "evidence": "not an array"}), "evidence"),
+], ids=["malformed", "non-object", "missing-field", "incorrect-type"])
+def test_qualitative_output_requires_valid_json_before_review(ws, payload, problem):
+    run = _start(ws)
+    rid = run["run_id"]
+    _context(ws, run)
+    output_step = runs.next_run_step(ws, rid)
+    assert output_step["step_id"] == "deliver_output"
+    assert output_step["required_json_fields"]["conclusion"] == "string"
+    output_path = ws / output_step["output_path"]
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    runs.record_step(ws, rid, "deliver_output", "started")
+    output_path.write_text(payload, encoding="utf-8")
+    with pytest.raises(ValueError, match=problem):
+        runs.record_step(ws, rid, "deliver_output", "completed")
+    assert runs.next_run_step(ws, rid)["state"] == "started"
+    with pytest.raises(ValueError, match="Earlier workflow steps"):
+        runs.record_step(ws, rid, "review_gate", "started")
+
+    valid_bytes = json.dumps(DECISION).encode("utf-8") + b"\r\n"
+    output_path.write_bytes(valid_bytes)
+    completed = runs.record_step(ws, rid, "deliver_output", "completed")
+    assert completed["output_sha256"] == hashlib.sha256(valid_bytes).hexdigest()
+    assert runs.next_run_step(ws, rid)["step_id"] == "review_gate"
+
+
+def test_numeric_report_rejects_wrong_figures_and_requires_reapproval(ws, monkeypatch):
+    ing, refs = _register_sample(ws)
     run = _start(ws, numeric=True)
     rid = run["run_id"]
     context = _context(ws, run)
@@ -242,6 +315,19 @@ def test_numeric_report_rejects_wrong_figures_and_requires_reapproval(ws, monkey
     _approve(ws, rid, monkeypatch)
     done = runs.finish_run(ws, rid, "completed")
     assert done["numeric_verifications"]["deliver_output"]["report_sha256"] == output["output_sha256"]
+
+
+def test_output_ref_workflow_validation(ws):
+    workflow = load_workflow(PACKAGE / "workflows" / "learning-cycle.yaml")
+    output = next(step for step in workflow["steps"] if step["id"] == "deliver_output")
+    output["required"] = False
+    errors = validate_workflow(workflow, ws, plugin_id=PID)
+    assert any("output_ref must specify an earlier required output" in error for error in errors)
+
+    output["required"] = True
+    output["required_json_fields"]["scope"] = "unknown-type"
+    errors = validate_workflow(workflow, ws, plugin_id=PID)
+    assert any("required_json_fields must map JSON field names" in error for error in errors)
 
 
 def test_policy_routes_are_explicit(ws):

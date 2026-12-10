@@ -2,7 +2,7 @@
 name: decision-challenge
 description: "重要经营判断、归因或决策交付前检验证据、假设和替代解释；不用于单纯润色、翻译、排版或简单计算。Challenge material business conclusions before delivery; not for copy editing, translation, formatting or simple calculations."
 metadata:
-  version: "0.2.0"
+  version: "0.2.1"
 ---
 # 判断审查 / Decision Challenge
 
@@ -20,8 +20,8 @@ metadata:
 8. 审批前向人展示最终文件路径和实际 SHA-256、审查记录、仍存在的限制和影响。审批后不得修改已记录文件；不得代替人确认。人拒绝时记录理由，以修订后的输入开启新运行。正式交付须等 run finish 实际成功。
 
 ## Verification
-- 机器可验证：review_gate 要求 review_status 为 ready、unresolved_blockers 为整数 0、必要字段类型正确，并校验上下文产物引用；数值版还要求真实注册来源引用和最终输出数值校验。WBO 记录并重查输出和已接受 action 产物的哈希。
-- 记录但不证明：Agent 填写的严重度、校验状态、文件路径/哈希、质询完整性、人是否理解。字段校验不等于语义审计；输出哈希独立于 JSON 中 Agent 自报摘要。审批事件不是签名或身份认证。
+- 机器可验证：review_gate 要求 review_status 为 ready、unresolved_blockers 为整数 0、必要字段类型正确，并校验上下文产物引用、成稿路径和 SHA-256。定性输出会检查 JSON 格式与必填字段，数值版还要求真实注册来源引用和最终输出数值校验。WBO 记录并重查输出和已接受 action 产物的哈希。
+- 记录但不证明：Agent 填写的严重度、校验状态、质询完整性、人是否理解。字段校验不等于语义审计。审批事件不是签名或身份认证。
 - 不修改权威资产、不替人审批。宿主要强制限制权限，须使用独立可信执行环境。
 
 模板 references/decision-review.md 随本 Skill 导出并归档。运行中只读本次 run 的 plugin-assets/organizational-learning/skills/decision-challenge/，不使用后来启用的新版模板。

@@ -1,6 +1,7 @@
-"""Validate and publish the local files produced by a workflow action."""
+"""Validate workflow action artifacts and declared JSON outputs."""
 
 import csv
+import hashlib
 import json
 import math
 import os
@@ -16,7 +17,7 @@ from .util import safe_path, sha256_file
 
 RULES_BY_FORMAT = {
     "csv": {"required_columns", "min_rows", "unique_by", "column_equals"},
-    "json": {"required_fields", "field_equals", "source_refs", "artifact_refs"},
+    "json": {"required_fields", "field_equals", "source_refs", "artifact_refs", "output_ref"},
 }
 JSON_FIELD_TYPES = {
     "string": str,
@@ -55,7 +56,31 @@ def _scalar_reference(spec, input_types, *, text_only=False):
     return value is None or type(value) in (str, int, bool)
 
 
-def artifact_spec_errors(spec, input_types):
+def valid_json_fields(fields):
+    return (
+        isinstance(fields, dict)
+        and bool(fields)
+        and all(
+            isinstance(name, str)
+            and name.strip()
+            and isinstance(kind, str)
+            and kind in JSON_FIELD_TYPES.keys() | {"number"}
+            for name, kind in fields.items()
+        )
+    )
+
+
+def _valid_output_ref(ref, earlier_outputs):
+    return (
+        isinstance(ref, dict)
+        and set(ref) == {"step", "path_field", "sha256_field"}
+        and isinstance(ref["step"], str)
+        and ref["step"] in earlier_outputs
+        and _names([ref["path_field"], ref["sha256_field"]])
+    )
+
+
+def artifact_spec_errors(spec, input_types, earlier_outputs):
     if not isinstance(spec, dict) or set(spec) - {"format", "checks"}:
         return ["must contain only format and optional checks"]
     fmt = spec.get("format")
@@ -84,20 +109,12 @@ def artifact_spec_errors(spec, input_types):
             )
         ):
             errors.append(f"{rule} must map names to compatible input or literal references")
-        elif rule == "required_fields" and (
-            not isinstance(value, dict)
-            or not value
-            or any(
-                not isinstance(name, str)
-                or not name.strip()
-                or not isinstance(kind, str)
-                or kind not in JSON_FIELD_TYPES.keys() | {"number"}
-                for name, kind in value.items()
-            )
-        ):
+        elif rule == "required_fields" and not valid_json_fields(value):
             errors.append("required_fields must map JSON field names to supported types")
         elif rule in {"source_refs", "artifact_refs"} and (not isinstance(value, str) or not value.strip()):
             errors.append(f"{rule} must name a JSON array field")
+        elif rule == "output_ref" and not _valid_output_ref(value, earlier_outputs):
+            errors.append("output_ref must specify an earlier required output step and distinct path_field and sha256_field names")
     return errors
 
 
@@ -203,16 +220,37 @@ def _artifact_ref_issue(value, field, dependencies):
     return None
 
 
-def _json_issues(workspace, path, checks, inputs, dependencies):
-    with path.open("r", encoding="utf-8") as handle:
-        obj = json.load(handle, parse_constant=_reject_json_constant, object_pairs_hook=_unique_json_keys)
-    if not isinstance(obj, dict):
-        return [issue("INVALID_FIELD", "JSON artifact must be an object.")]
-    errors = [
+def _parse_json(text):
+    return json.loads(text, parse_constant=_reject_json_constant, object_pairs_hook=_unique_json_keys)
+
+
+def _required_field_issues(obj, fields):
+    return [
         issue("INVALID_FIELD", f"JSON field {name!r} must be present with type {kind}.", field=name)
-        for name, kind in checks.get("required_fields", {}).items()
+        for name, kind in fields.items()
         if name not in obj or not _field_matches(obj[name], kind)
     ]
+
+
+def json_output_sha256(path, fields):
+    payload = path.read_bytes()
+    try:
+        obj = _parse_json(payload.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"Invalid JSON output {path.name!r}: {exc}") from exc
+    if not isinstance(obj, dict):
+        raise ValueError(f"Invalid JSON output {path.name!r}: root must be an object.")
+    errors = _required_field_issues(obj, fields)
+    if errors:
+        raise ValueError(f"Invalid JSON output {path.name!r}: " + " ".join(error["message"] for error in errors))
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _json_issues(workspace, path, checks, inputs, dependencies, output_receipts):
+    obj = _parse_json(path.read_text(encoding="utf-8"))
+    if not isinstance(obj, dict):
+        return [issue("INVALID_FIELD", "JSON artifact must be an object.")]
+    errors = _required_field_issues(obj, checks.get("required_fields", {}))
     for name, ref in checks.get("field_equals", {}).items():
         expected = _expected(ref, inputs)
         if name not in obj or type(obj[name]) is not type(expected) or obj[name] != expected:
@@ -225,6 +263,15 @@ def _json_issues(workspace, path, checks, inputs, dependencies):
         error = _artifact_ref_issue(obj.get(field), field, dependencies)
         if error:
             errors.append(error)
+    if ref := checks.get("output_ref"):
+        output = output_receipts[ref["step"]]
+        for key, field in (("path", ref["path_field"]), ("sha256", ref["sha256_field"])):
+            if obj.get(field) != output[key]:
+                errors.append(issue(
+                    "OUTPUT_REF_MISMATCH",
+                    f"JSON field {field!r} must match output {ref['step']!r} recorded in this run.",
+                    field=field,
+                ))
     return errors
 
 
@@ -238,7 +285,7 @@ def stage_descriptors(run_id, step, attempt_index=None):
     return artifacts
 
 
-def _copy_and_check(workspace, candidate, name, spec, inputs, dependencies):
+def _copy_and_check(workspace, candidate, name, spec, inputs, dependencies, output_receipts):
     try:
         staged = safe_path(workspace, spec["stage_path"])
     except ValueError:
@@ -253,7 +300,7 @@ def _copy_and_check(workspace, candidate, name, spec, inputs, dependencies):
         if spec["format"] == "csv":
             issues = _csv_issues(copied, checks, inputs)
         else:
-            issues = _json_issues(workspace, copied, checks, inputs, dependencies)
+            issues = _json_issues(workspace, copied, checks, inputs, dependencies, output_receipts)
         if issues:
             return None, [{**error, "artifact": name} for error in issues]
         return {
@@ -267,7 +314,7 @@ def _copy_and_check(workspace, candidate, name, spec, inputs, dependencies):
         return None, [issue("ARTIFACT_IO", "Unable to read or copy the staged artifact.", artifact=name)]
 
 
-def publish_artifacts(workspace, run_id, step, attempt_index, inputs, dependencies):
+def publish_artifacts(workspace, run_id, step, attempt_index, inputs, dependencies, *, output_receipts):
     """Publish a separate snapshot only after all declared files pass."""
     run_dir = safe_path(workspace, f".wbo/runs/{run_id}")
     staged = stage_descriptors(run_id, step, attempt_index)
@@ -277,7 +324,9 @@ def publish_artifacts(workspace, run_id, step, attempt_index, inputs, dependenci
         with tempfile.TemporaryDirectory(prefix=".action-", dir=run_dir) as folder:
             candidate = Path(folder)
             for name, spec in staged.items():
-                result, failures = _copy_and_check(workspace, candidate, name, spec, inputs, dependencies)
+                result, failures = _copy_and_check(
+                    workspace, candidate, name, spec, inputs, dependencies, output_receipts
+                )
                 errors.extend(failures)
                 if result:
                     outputs[name] = result
