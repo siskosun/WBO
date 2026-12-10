@@ -41,6 +41,17 @@ def main(wheel_directory):
         "wbo/_resources/vendor/knowledge-compiler/scripts/okf.py",
         "wbo/_resources/vendor/knowledge-compiler/LICENSE",
     ]
+    plugin_root = "wbo/_resources/examples/plugins/organizational-learning/"
+    required.extend(plugin_root + name for name in (
+        "plugin.yaml", "README.md", "metrics/README.md", "templates/README.md",
+        ".gitattributes", ".gitignore",
+        "skills/context-prepare/SKILL.md", "skills/context-prepare/references/context-brief.md",
+        "skills/decision-challenge/SKILL.md", "skills/decision-challenge/references/decision-review.md",
+        "skills/learning-distill/SKILL.md", "skills/learning-distill/references/candidate-record.md",
+        "skills/learning-distill/references/rule-promotion.md", "skills/learning-distill/references/replay-case.md",
+        "skills/learning-distill/references/replay-examples.md",
+        "workflows/learning-cycle.yaml", "workflows/learning-cycle-report.yaml",
+    ))
     with zipfile.ZipFile(wheel) as archive:
         names = set(archive.namelist())
         missing = [name for name in required if name not in names]
@@ -96,6 +107,25 @@ def main(wheel_directory):
         assert "templates/report-numeric-check.yaml" in guide
         assert "AGENTS.md" in guide
         subprocess.run([sys.executable, "-m", "wbo", "query", "workspace", "-w", str(workspace)], cwd=root, env=env, check=True)
+
+        # Verify the bundled reference plugin, not just a generated scaffold.
+        import shutil
+        reference_plugin = root / "organizational-learning"
+        shutil.copytree(target / "wbo/_resources/examples/plugins/organizational-learning", reference_plugin)
+        for args in (
+            ("plugin", "install", str(reference_plugin)),
+            ("plugin", "check"),
+            ("metrics", "validate"),
+            ("workflows", "validate"),
+            ("validate",),
+        ):
+            subprocess.run([sys.executable, "-m", "wbo", *args, "-w", str(workspace)], cwd=root, env=env, check=True)
+        export_dest = root / "client-skills"
+        subprocess.run([sys.executable, "-m", "wbo", "skills", "export", str(export_dest),
+                        "--include-plugins", "--apply", "-w", str(workspace)], cwd=root, env=env, check=True)
+        assert (export_dest / "wbo-organizational-learning-context-prepare/references/context-brief.md").is_file()
+        assert (export_dest / "wbo-organizational-learning-decision-challenge/references/decision-review.md").is_file()
+        assert (export_dest / "wbo-organizational-learning-learning-distill/references/replay-examples.md").is_file()
 
         # Verify zero-edit wbo plugin init scaffolding -> install -> workflow/metric validation
         scaffolded = root / "lucky-plugin"

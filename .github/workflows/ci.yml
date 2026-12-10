@@ -35,3 +35,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip wheel . -w "$RUNNER_TEMP/wheels"
       - run: python scripts/verify_wheel.py "$RUNNER_TEMP/wheels"
+      - run: python -m pip install build
+      - run: python -m build --sdist --outdir "$RUNNER_TEMP/sdist"
+      - run: python -m pip wheel "$RUNNER_TEMP"/sdist/*.tar.gz -w "$RUNNER_TEMP/sdist-wheels"
+      - run: python scripts/verify_wheel.py "$RUNNER_TEMP/sdist-wheels"

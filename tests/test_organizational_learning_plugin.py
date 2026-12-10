@@ -1,54 +1,253 @@
 from pathlib import Path
+import builtins
+import hashlib
+import json
+import sys
 
+import pytest
 import yaml
 
-from wbo.plugins import install_plugin, validate_active_plugin_set
-from wbo.runs import start_run
+from wbo import runs
+from wbo.assets import export_skills
+from wbo.cli import main
+from wbo.ingest import ingest_pending, ingest_source
+from wbo.plugins import install_plugin, set_plugin_enabled, validate_active_plugin_set
 from wbo.search import search_workspace
+from wbo.source_registry import load_registry, reference
 from wbo.validate import validate_workspace
+from wbo.workflow import load_workflow, validate_workflow
 from wbo.workspace import init_workspace
 
+PACKAGE = Path(__file__).resolve().parents[1] / "examples" / "plugins" / "organizational-learning"
+PID = "organizational-learning"
+REFS = {
+    "context-prepare": ("context-brief.md",),
+    "decision-challenge": ("decision-review.md",),
+    "learning-distill": ("candidate-record.md", "rule-promotion.md", "replay-case.md", "replay-examples.md"),
+}
+BRIEF = "Review the decision using the available evidence."
 
-def test_organizational_learning_plugin_installs_and_validates(tmp_path):
-    repo_root = Path(__file__).resolve().parents[1]
-    plugin_dir = repo_root / "examples" / "plugins" / "organizational-learning"
-    workspace = tmp_path / "workspace"
+
+@pytest.fixture
+def ws(tmp_path):
+    workspace = tmp_path / "ws"
     init_workspace(workspace)
+    installed = install_plugin(workspace, PACKAGE)
+    assert installed["id"] == PID
+    assert installed["active_version"] == "0.2.0"
+    return workspace
 
-    installed = install_plugin(workspace, plugin_dir)
-    assert installed["id"] == "organizational-learning"
-    assert installed["active_version"] == "0.1.1"
-    assert validate_active_plugin_set(workspace)["ok"]
-    assert validate_workspace(workspace)["ok"]
 
-    from wbo.cli import main
+def test_install_validation_export_and_prune(ws, tmp_path):
+    assert validate_active_plugin_set(ws)["ok"]
+    assert validate_workspace(ws)["ok"]
+    for command in (("plugin", "check"), ("metrics", "validate"), ("workflows", "validate"), ("validate",)):
+        assert main([*command, "-w", str(ws)]) == 0
+    for path in PACKAGE.rglob("*"):
+        if path.is_file():
+            assert b"\r\n" not in path.read_bytes(), path
+    dest = tmp_path / "client"
+    export_skills(ws, dest, sync=True, apply=True, include_plugins=True)
+    for slug, names in REFS.items():
+        exported = dest / f"wbo-{PID}-{slug}"
+        assert f"name: wbo-{PID}-{slug}" in (exported / "SKILL.md").read_text(encoding="utf-8")
+        for name in names:
+            assert (exported / "references" / name).read_bytes() == (PACKAGE / "skills" / slug / "references" / name).read_bytes()
+    hits = search_workspace(ws, "上下文准备 context prepare", top_k=30)
+    assert any(hit["path"].startswith(f"plugin:{PID}/") and "context-prepare" in hit["path"] for hit in hits)
+    set_plugin_enabled(ws, PID, False)
+    export_skills(ws, dest, sync=True, include_plugins=True, prune_plugins=True, apply=False)
+    assert (dest / f"wbo-{PID}-context-prepare").is_dir()
+    dirty = dest / f"wbo-{PID}-decision-challenge" / "SKILL.md"
+    dirty.write_text(dirty.read_text(encoding="utf-8") + "\nlocal edit\n", encoding="utf-8")
+    export_skills(ws, dest, sync=True, include_plugins=True, prune_plugins=True, apply=True)
+    assert dirty.is_file()
+    assert not (dest / f"wbo-{PID}-context-prepare").exists()
+    assert not (dest / f"wbo-{PID}-learning-distill").exists()
 
-    assert main(["plugin", "check", "-w", str(workspace)]) == 0
-    assert main(["workflows", "validate", "-w", str(workspace)]) == 0
 
-    hits = search_workspace(workspace, "historical business context prior decisions")
-    assert any(
-        item["path"].startswith("plugin:organizational-learning/")
-        and "context-prepare" in item["path"]
-        for item in hits
-    )
+def test_candidate_isolation(ws):
+    token = "quarantinedlearningfixturezz"
+    candidate = ws / ".wbo" / "learning-candidates" / "test"
+    candidate.mkdir(parents=True)
+    (candidate / "candidate.json").write_text(json.dumps({"status": "candidate", "statement": token}), encoding="utf-8")
+    (candidate / "proposal.md").write_text(f"# {token}\n{token}\n", encoding="utf-8")
+    assert not search_workspace(ws, token)
+    assert not list((ws / "wiki").rglob(f"*{token}*"))
+    ingest_pending(ws)
+    assert (candidate / "proposal.md").is_file()
+    assert not any(token in json.dumps(item) for item in load_registry(ws)["sources"])
 
-    started = start_run(
-        workspace,
-        "organizational-learning:learning-cycle.yaml",
-        {"task_brief": "Analyze a material change in user retention and its business implications."},
-    )
-    assert started["workflow_plugin"] == "organizational-learning"
-    snapshot = yaml.safe_load((workspace / started["snapshot_path"]).read_text(encoding="utf-8"))
-    step_ids = [step["id"] for step in snapshot["steps"]]
-    assert step_ids == [
-        "prepare_context",
-        "execute_task",
-        "challenge_decision",
-        "human_review",
-        "finalize_output",
-        "distill_learning",
+
+def _start(ws, numeric=False):
+    file = "learning-cycle-report.yaml" if numeric else "learning-cycle.yaml"
+    run = runs.start_run(ws, f"{PID}:{file}", {"task_brief": BRIEF})
+    assert run["inputs"]["task_brief"] == BRIEF
+    assert not run["input_snapshots"]
+    snapshot = yaml.safe_load((ws / run["snapshot_path"]).read_text(encoding="utf-8"))
+    assert [s["id"] for s in snapshot["steps"]] == [
+        "prepare_context", "record_context", "execute_task", "challenge_decision",
+        "deliver_output", "review_gate", "human_review",
     ]
-    approval = next(step for step in snapshot["steps"] if step["id"] == "human_review")
-    assert approval["type"] == "user_approval"
-    assert approval["risk_level"] == "high"
+    for slug in ("context-prepare", "decision-challenge"):
+        for name in REFS[slug]:
+            archive = ws / ".wbo" / "runs" / run["run_id"] / "plugin-assets" / PID / "skills" / slug / "references" / name
+            assert archive.read_bytes() == (PACKAGE / "skills" / slug / "references" / name).read_bytes()
+            assert archive.relative_to(ws).as_posix() in run["plugin_asset_sha256"]
+    return run
+
+
+def _step(ws, rid, sid):
+    runs.record_step(ws, rid, sid, "started")
+    return runs.record_step(ws, rid, sid, "completed")
+
+
+def _submit(ws, rid, step, artifact, payload):
+    started = runs.record_step(ws, rid, step, "started")
+    stage = ws / started["artifacts"][artifact]["stage_path"]
+    stage.parent.mkdir(parents=True, exist_ok=True)
+    stage.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return runs.record_action_result(ws, rid, step, started["attempt"], "succeeded")
+
+
+def _context(ws, run):
+    rid = run["run_id"]
+    _step(ws, rid, "prepare_context")
+    bad = _submit(ws, rid, "record_context", "context", {"task_brief": BRIEF})
+    assert bad["outcome"] == "rejected"
+    with pytest.raises(ValueError, match="Earlier workflow steps"):
+        runs.record_step(ws, rid, "execute_task", "started")
+    good = _submit(ws, rid, "record_context", "context", {
+        "task_brief": BRIEF, "selected": [], "constraints": [], "conflicts": [],
+        "limitations": ["Synthetic mechanism test"], "source_refs": [],
+    })
+    assert good["outcome"] == "accepted"
+    _step(ws, rid, "execute_task")
+    runs.record_step(ws, rid, "challenge_decision", "started")
+    runs.record_step(ws, rid, "challenge_decision", "failed", "Synthetic unresolved blocker")
+    with pytest.raises(ValueError, match="Earlier workflow steps"):
+        runs.record_step(ws, rid, "deliver_output", "started")
+    _step(ws, rid, "challenge_decision")
+    return good["artifacts"]["context"]
+
+
+def _output(ws, run, payload):
+    rid = run["run_id"]
+    output = ws / run["resolved_outputs"]["deliver_output"]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    runs.record_step(ws, rid, "deliver_output", "started")
+    with pytest.raises(ValueError, match="existing file"):
+        runs.record_step(ws, rid, "deliver_output", "completed")
+    output.write_text(payload, encoding="utf-8")
+    completion = runs.record_step(ws, rid, "deliver_output", "completed")
+    assert completion["output_sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
+    return completion
+
+
+def _review(context, output, numeric=False, refs=None, blockers=0):
+    return {
+        "task_brief": BRIEF, "delivery_kind": "numeric_report" if numeric else "qualitative_decision",
+        "review_status": "blocked" if blockers else "ready", "unresolved_blockers": blockers,
+        "deliverable_path": output["output_ref"], "deliverable_sha256": output["output_sha256"],
+        "numeric_preflight": "passed" if numeric else "not_applicable",
+        "findings": [{"severity": "blocker", "status": "unresolved"}] if blockers else [],
+        "limitations": ["Synthetic test; no semantic validation claim"],
+        "context_refs": [{"artifact_id": context["artifact_id"], "sha256": context["sha256"]}],
+        "source_refs": refs or [],
+    }
+
+
+def _approve(ws, rid, monkeypatch):
+    runs.record_step(ws, rid, "human_review", "started")
+    with pytest.raises(ValueError, match="No recorded interactive human approval"):
+        runs.record_step(ws, rid, "human_review", "completed")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    with pytest.raises(ValueError, match="interactive terminal"):
+        runs.approve_step(ws, rid, "human_review", "test-fixture")
+    # Simulated trusted-terminal interaction in unit tests only.
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(builtins, "input", lambda: f"APPROVE {rid[:8]} human_review")
+    runs.approve_step(ws, rid, "human_review", "test-fixture")
+    runs.record_step(ws, rid, "human_review", "completed")
+
+
+def test_qualitative_run_hard_gates_and_hash(ws, monkeypatch):
+    run = _start(ws)
+    rid = run["run_id"]
+    context = _context(ws, run)
+    output = _output(ws, run, json.dumps({
+        "scope": "Qualitative synthetic decision", "conclusion": "Keep the decision narrow",
+        "evidence": [], "alternatives": [], "limitations": ["No causal claim"], "invalidation": [],
+    }))
+    blocked = _submit(ws, rid, "review_gate", "review", _review(context, output, blockers=1))
+    assert blocked["outcome"] == "rejected"
+    with pytest.raises(ValueError, match="Earlier workflow steps"):
+        runs.record_step(ws, rid, "human_review", "started")
+    payload = _review(context, output)
+    wrong = {**payload, "context_refs": [{"artifact_id": context["artifact_id"], "sha256": "0" * 64}]}
+    assert _submit(ws, rid, "review_gate", "review", wrong)["outcome"] == "rejected"
+    accepted = _submit(ws, rid, "review_gate", "review", payload)
+    assert accepted["outcome"] == "accepted"
+    with pytest.raises(ValueError, match="unfinished steps"):
+        runs.finish_run(ws, rid, "completed")
+    _approve(ws, rid, monkeypatch)
+    path = ws / output["output_ref"]
+    original = path.read_bytes()
+    path.write_bytes(original + b" ")
+    with pytest.raises(ValueError, match="changed"):
+        runs.finish_run(ws, rid, "completed")
+    path.write_bytes(original)
+    assert runs.finish_run(ws, rid, "completed")["status"] == "completed"
+    assert not (ws / ".wbo" / "learning-candidates").exists()
+
+
+def test_numeric_report_rejects_wrong_figures_and_requires_reapproval(ws, monkeypatch):
+    source_path = ws / "inbox" / "sample.csv"
+    source_path.write_text("item,amount\nA,12\nB,8\n", encoding="utf-8")
+    ing = ingest_source(ws, source_path)
+    src = next(item for item in load_registry(ws)["sources"] if item["id"] == ing["source_id"])
+    version = next(v for v in src["versions"] if v["sha256"] == ing["source_sha256"])
+    refs = [reference(src, version)]
+    run = _start(ws, numeric=True)
+    rid = run["run_id"]
+    context = _context(ws, run)
+    output = _output(ws, run, "# Synthetic report\n\nTotal: 25 yuan\n")
+    manifest = ws / run["resolved_numeric_manifests"]["deliver_output"]
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(yaml.safe_dump({
+        "schema_version": 1, "report": {"path": output["output_ref"]},
+        "sources": {"sample": {"source_id": ing["source_id"], "version": ing["source_sha256"]}},
+        "checks": [{"id": "total", "target": {"anchor": "Total: "}, "unit": "yuan",
+                    "inputs": {"x": {"source": "sample", "column": "amount", "aggregation": "sum"}},
+                    "formula": "x", "decimals": 0}],
+    }), encoding="utf-8")
+    # A false self-reported preflight cannot bypass final WBO numeric verification.
+    bad_ref = [{**refs[0], "version": "0" * 64}]
+    assert _submit(ws, rid, "review_gate", "review", _review(context, output, True, bad_ref))["outcome"] == "rejected"
+    assert _submit(ws, rid, "review_gate", "review", _review(context, output, True, refs))["outcome"] == "accepted"
+    _approve(ws, rid, monkeypatch)
+    with pytest.raises(ValueError, match="Value mismatch"):
+        runs.finish_run(ws, rid, "completed")
+    # Core recovery invalidates downstream review and approval. The plugin instructs
+    # Agents to restart for substantive revisions; this tests Core recovery mechanics.
+    restarted = runs.record_step(ws, rid, "deliver_output", "started")
+    assert set(restarted["invalidated_steps"]) == {"review_gate", "human_review"}
+    (ws / output["output_ref"]).write_text("# Synthetic report\n\nTotal: 20 yuan\n", encoding="utf-8")
+    output = runs.record_step(ws, rid, "deliver_output", "completed")
+    with pytest.raises(ValueError, match="Earlier workflow steps"):
+        runs.record_step(ws, rid, "human_review", "started")
+    assert _submit(ws, rid, "review_gate", "review", _review(context, output, True, refs))["outcome"] == "accepted"
+    _approve(ws, rid, monkeypatch)
+    done = runs.finish_run(ws, rid, "completed")
+    assert done["numeric_verifications"]["deliver_output"]["report_sha256"] == output["output_sha256"]
+
+
+def test_policy_routes_are_explicit(ws):
+    policy = {"require_numeric_checks_for_outputs": True, "require_authoritative_metrics_for_outputs": True}
+    for name in ("learning-cycle.yaml", "learning-cycle-report.yaml"):
+        data = load_workflow(PACKAGE / "workflows" / name)
+        assert validate_workflow(data, ws, plugin_id=PID, workspace_policy=policy) == []
+    numeric = load_workflow(PACKAGE / "workflows" / "learning-cycle-report.yaml")
+    deliver = next(s for s in numeric["steps"] if s["id"] == "deliver_output")
+    deliver.pop("require_numeric_check")
+    assert any("requires numeric_manifest" in err for err in validate_workflow(numeric, ws, plugin_id=PID, workspace_policy=policy))

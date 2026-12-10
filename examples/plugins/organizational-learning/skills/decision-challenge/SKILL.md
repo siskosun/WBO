@@ -1,76 +1,27 @@
 ---
 name: decision-challenge
-description: Challenge material conclusions and causal claims before delivery using evidence, alternatives, assumptions, and invalidation conditions.
+description: "重要经营判断、归因或决策交付前检验证据、假设和替代解释；不用于单纯润色、翻译、排版或简单计算。Challenge material business conclusions before delivery; not for copy editing, translation, formatting or simple calculations."
 metadata:
-  version: "0.1.0"
-  min_wbo_version: "0.5.1"
+  version: "0.2.0"
 ---
-# Decision Challenge
+# 判断审查 / Decision Challenge
 
-## When to use
+## 适用范围
+重要草稿形成后、正式交付前使用。优先处理可能改变经营判断、预算、产品改版、实验评价或后续知识复用的结论。L1 可单独调用；L2 正式审批与交付记录使用相应 learning-cycle 工作流或部门既有流程，单独质询不算正式审批。
 
-Use after a substantive draft exists and after applicable data, numeric, and source checks have been run, but before the final conclusion or recommendation is delivered.
+## 执行
+1. 读取任务范围、已接受的上下文记录（如有）、当前草稿和实际证据。只挑选可能影响决策的关键结论，区分事实、计算、相关性、因果推断和建议。
+2. 对每项关键判断追溯原始证据及其注册版本、指标口径、时间、人群与比较基准。证据缺失时区分未找到、权限不足、未采集、相反证据，不推断故意隐瞒。
+3. 复用核心 report-numeric-validation 和既有部门交付规则。按适用范围实际执行 wbo report validate <manifest> --require-pinned、wbo data validate、wbo report evidence-validate；记录真实结果、路径和适用边界。数值、数据质量或证据链接通过，不代表因果成立。
+4. 检验最可能推翻结论的一两个替代解释，不穷举通用清单。归因任务重点核对分母、选择偏差、队列与渠道构成、同期版本/活动/价格、时间窗口、埋点与定义变更；历史判断核对失效条件。根据证据缩小结论或明确无法判断。
+5. 按 blocker（主结论不成立/必须校验失败）、material（可能改变决策）、qualification（须限定范围）、minor（不改变结论）分级。实质问题应修订草稿或有证据地驳回，不把已证伪结论用免责声明保留下来。
+6. 使用本 Skill 旁 references/decision-review.md 保存审查。L2 运行中将记录存于 .wbo/runs/<run_id>/work/decision-review.md，完成质询后生成真实待交付文件。未解决 blocker 不得把 challenge_decision 标为 completed；标 failed、记录原因、补证或修订后重试。通常最多两次有实质进展的修订；仍不能解决就结束本次运行，或提交明确降级的判断并重新审查。
+7. 正式 output 步骤记录最终文件后，review_gate 动作再次检查实际文件、审查记录及适用校验，提交结构化记录。不得把 unresolved_blockers 虚填为 0。结构错误可重试；被冻结的交付物或重要证据需要修订，取消本次运行、保留原因并开始新运行。仅对报告字节不变的清单修复等情形使用 WBO 现有输出重试，并重走后续门禁及审批。
+8. 审批前向人展示最终文件路径和实际 SHA-256、审查记录、仍存在的限制和影响。审批后不得修改已记录文件；不得代替人确认。人拒绝时记录理由，以修订后的输入开启新运行。正式交付须等 run finish 实际成功。
 
-Prioritize strategic analysis, revenue or retention attribution, product experiments, major operational decisions, budget allocation, and conclusions likely to be reused as organizational knowledge.
+## Verification
+- 机器可验证：review_gate 要求 review_status 为 ready、unresolved_blockers 为整数 0、必要字段类型正确，并校验上下文产物引用；数值版还要求真实注册来源引用和最终输出数值校验。WBO 记录并重查输出和已接受 action 产物的哈希。
+- 记录但不证明：Agent 填写的严重度、校验状态、文件路径/哈希、质询完整性、人是否理解。字段校验不等于语义审计；输出哈希独立于 JSON 中 Agent 自报摘要。审批事件不是签名或身份认证。
+- 不修改权威资产、不替人审批。宿主要强制限制权限，须使用独立可信执行环境。
 
-Do not use for routine copy editing, translation, formatting, simple calculations, or purely descriptive tasks with no material judgment.
-
-## Inputs
-
-Use the current draft, the task brief, the context brief, available source files, metric definitions, and any existing WBO validation receipts.
-
-If the draft or relevant evidence is unavailable, state the limitation. Do not pretend to have inspected it.
-
-## Review procedure
-
-1. Identify the few conclusions that could materially change the decision. Rewrite each as a precise claim with its population, period, scope, metric basis, and comparison.
-2. Trace each material claim to the evidence that supports it. Check whether the source is registered, version-pinned, in scope, and current enough for the claim.
-3. Check numeric and data-quality controls where applicable:
-   - use the existing numeric manifest and wbo report validate <manifest> --require-pinned -w "<WORKSPACE>";
-   - use existing wbo data validate checks where declared;
-   - use wbo report evidence-validate <manifest> -w "<WORKSPACE>" where an evidence manifest exists.
-   Do not invent metric IDs, checks, or successful receipts. These commands validate declared checks and evidence linkage; they do not establish semantic correctness or business truth.
-4. Separate descriptive findings, associations, causal claims, and recommendations. Do not call a change a cause merely because it preceded an outcome or moved with it.
-5. For causal or attribution claims, examine the strongest plausible alternative explanation. Depending on the task, inspect:
-   - denominator and population changes;
-   - selection, survivorship, or eligibility bias;
-   - channel, platform, product, cohort, and time-window composition;
-   - seasonality, concurrent releases, pricing, incentives, and external shocks;
-   - reverse causality, regression to the mean, and unmeasured confounding;
-   - changes in definitions, tracking, extraction, or source coverage.
-6. Check whether historical knowledge is still applicable. Identify changed business mechanisms, metric definitions, user composition, product versions, or environmental conditions that could invalidate the prior conclusion.
-7. State the strongest counter-evidence or alternative interpretation. Do not generate a long list of generic objections; focus on the one or two explanations most capable of changing the conclusion.
-8. Specify what evidence would change or falsify the conclusion. Distinguish:
-   - not found after search;
-   - inaccessible with current permissions or tools;
-   - not collected or not present in the supplied data;
-   - observed evidence that contradicts the claim.
-   Never infer deliberate concealment from missing information.
-9. Classify each issue:
-   - Blocker: key evidence is invalid, a required check fails, or the main conclusion does not follow.
-   - Material: an unresolved alternative or assumption could change the decision.
-   - Qualification: the conclusion is supportable only within a narrower scope.
-   - Minor: does not change the conclusion.
-10. Revise the draft when a blocker or material issue is established. If a concern is rejected, record the evidence and reasoning for rejecting it. Do not preserve a disproven claim merely by adding a caveat.
-11. For L2 tasks, present the revised conclusion, unresolved material issues, and consequences to the human reviewer before release. For L1 tasks, report the issues without forcing an approval ceremony.
-
-## Output
-
-Use templates/decision-review.md as the record structure. Return:
-
-- the material conclusions reviewed;
-- findings by severity, with evidence and consequence;
-- the strongest alternative explanation;
-- changes made to the draft;
-- unresolved issues and what evidence would resolve them;
-- the conclusion that can safely be delivered.
-
-If no material issue is found, say that no material issue was identified in the checks performed. Do not say that the conclusion is proven or guaranteed correct.
-
-## Prohibitions
-
-- Do not assign arbitrary confidence percentages or an employee cognitive-debt score.
-- Do not challenge every sentence or manufacture objections to appear rigorous.
-- Do not treat a numeric pass, source link, or evidence-linkage pass as proof of causal validity.
-- Do not silently modify authoritative metrics, Skills, Workflows, or historical conclusions.
-- Do not approve a workflow or external business action on behalf of a human.
+模板 references/decision-review.md 随本 Skill 导出并归档。运行中只读本次 run 的 plugin-assets/organizational-learning/skills/decision-challenge/，不使用后来启用的新版模板。

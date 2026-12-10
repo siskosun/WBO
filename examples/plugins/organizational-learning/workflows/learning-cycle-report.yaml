@@ -1,0 +1,109 @@
+id: learning-cycle-report
+name: "Organizational learning - numeric report"
+version: "2.0.0"
+description: "L2 numeric report with WBO numeric delivery gate."
+inputs:
+  - id: task_brief
+    type: text
+    required: true
+steps:
+  - id: prepare_context
+    type: skill
+    name: organizational-learning:context-prepare
+    task: >-
+      Read task_brief from the run start/show inputs, not a presumed input file.
+      Read the archived Skill and references; save a private context brief.
+      Use registered evidence and applicable metric contracts.
+  - id: record_context
+    type: action
+    executor:
+      kind: agent
+      instruction: >-
+        Encode the actual context brief into staged JSON. Preserve scope, relevant sources,
+        limitations and conflicts. Empty arrays are allowed only where appropriate; do not invent references.
+    args:
+      task:
+        input: task_brief
+    artifacts:
+      context:
+        format: json
+        checks:
+          required_fields:
+            task_brief: string
+            selected: array
+            constraints: array
+            conflicts: array
+            limitations: array
+            source_refs: array
+          field_equals:
+            task_brief:
+              input: task_brief
+  - id: execute_task
+    type: agent_task
+    instruction: >-
+      Read the accepted record_context.context artifact and execute task_brief. Separate facts,
+      computations, inferences and unknowns. Draft in the private run work directory.
+      Do not change authoritative assets.
+  - id: challenge_decision
+    type: skill
+    name: organizational-learning:decision-challenge
+    task: >-
+      Read the archived Skill and review the draft using actual evidence. Resolve blockers or mark failed
+      and preserve reasons. Save the review record in the private run work directory. Prepare the exact final
+      Markdown report and pinned numeric manifest at the resolved output path.
+      Run numeric preflight and applicable departmental data and evidence checks.
+  - id: deliver_output
+    type: output
+    path: outputs/organizational-learning/report.md
+    require_numeric_check: true
+  - id: review_gate
+    type: action
+    executor:
+      kind: agent
+      instruction: >-
+        Re-read the exact output path and recorded SHA-256 from this run, verify the current file,
+        review actual context and findings, and record review JSON. Run pinned numeric preflight for this exact report and cite real registered source references.
+        Submit actual blocker count and status; do not fabricate success. If the frozen deliverable needs
+        substantive revision, retain the reason and cancel/restart. A declared blocker must not pass.
+    args:
+      task:
+        input: task_brief
+      context:
+        artifact: record_context.context
+    artifacts:
+      review:
+        format: json
+        checks:
+          required_fields:
+            task_brief: string
+            delivery_kind: string
+            review_status: string
+            unresolved_blockers: integer
+            deliverable_path: string
+            deliverable_sha256: string
+            numeric_preflight: string
+            findings: array
+            limitations: array
+            context_refs: array
+            source_refs: array
+          field_equals:
+            task_brief:
+              input: task_brief
+            delivery_kind:
+              literal: numeric_report
+            review_status:
+              literal: ready
+            unresolved_blockers:
+              literal: 0
+            numeric_preflight:
+              literal: passed
+          artifact_refs: context_refs
+          source_refs: source_refs
+  - id: human_review
+    type: user_approval
+    prompt: >-
+      Review the exact final output path and recorded SHA-256, accepted review artifact, limitations and
+      decision consequences. Do not approve a draft or changed file. If rejected, record the reason and
+      cancel/restart with revised inputs. Human confirmation uses a separate trusted terminal; never let an Agent approve.
+    risk_level: high
+    impact: Review of a consequential business deliverable; publish only after successful run finish.

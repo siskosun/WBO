@@ -1,7 +1,7 @@
 id: learning-cycle
-name: Organizational learning cycle
-version: 1.0.0
-description: Optional L2 workflow for context preparation, task execution, pre-delivery challenge, human review, and evidence-backed learning.
+name: "Organizational learning - qualitative decision record"
+version: "2.0.0"
+description: "L2 qualitative decision record; not a route for numeric reports or bypassing report policy."
 inputs:
   - id: task_brief
     type: text
@@ -10,23 +10,98 @@ steps:
   - id: prepare_context
     type: skill
     name: organizational-learning:context-prepare
-    task: Read task_brief from the immutable run input snapshot. Prepare only the business context needed for this task and identify stale or conflicting knowledge.
+    task: >-
+      Read task_brief from the run start/show inputs, not a presumed input file.
+      Read the archived Skill and references; save a private context brief.
+      Only for qualitative decisions without decision-driving quantitative figures; otherwise use the report or department workflow.
+  - id: record_context
+    type: action
+    executor:
+      kind: agent
+      instruction: >-
+        Encode the actual context brief into staged JSON. Preserve scope, relevant sources,
+        limitations and conflicts. Empty arrays are allowed only where appropriate; do not invent references.
+    args:
+      task:
+        input: task_brief
+    artifacts:
+      context:
+        format: json
+        checks:
+          required_fields:
+            task_brief: string
+            selected: array
+            constraints: array
+            conflicts: array
+            limitations: array
+            source_refs: array
+          field_equals:
+            task_brief:
+              input: task_brief
   - id: execute_task
     type: agent_task
-    instruction: Execute task_brief using the prepared context. Keep facts, calculations, inferences, and unknowns distinct. Produce a draft, not a released conclusion.
+    instruction: >-
+      Read the accepted record_context.context artifact and execute task_brief. Separate facts,
+      computations, inferences and unknowns. Draft in the private run work directory.
+      Do not change authoritative assets.
   - id: challenge_decision
     type: skill
     name: organizational-learning:decision-challenge
-    task: Review the draft and challenge only decision-driving claims before delivery. Revise material errors and record unresolved limitations.
+    task: >-
+      Read the archived Skill and review the draft using actual evidence. Resolve blockers or mark failed
+      and preserve reasons. Save the review record in the private run work directory. Prepare the exact final
+      JSON decision record (scope, conclusion, evidence, alternatives, limitations and invalidation signals) at the resolved output path.
+      Do not use a qualitative record to publish a numeric report or evade report policy.
+  - id: deliver_output
+    type: output
+    path: outputs/organizational-learning/decision-record.json
+  - id: review_gate
+    type: action
+    executor:
+      kind: agent
+      instruction: >-
+        Re-read the exact output path and recorded SHA-256 from this run, verify the current file,
+        review actual context and findings, and record review JSON. Use the qualitative route only for a structured decision record, not a report containing decision-driving figures.
+        Submit actual blocker count and status; do not fabricate success. If the frozen deliverable needs
+        substantive revision, retain the reason and cancel/restart. A declared blocker must not pass.
+    args:
+      task:
+        input: task_brief
+      context:
+        artifact: record_context.context
+    artifacts:
+      review:
+        format: json
+        checks:
+          required_fields:
+            task_brief: string
+            delivery_kind: string
+            review_status: string
+            unresolved_blockers: integer
+            deliverable_path: string
+            deliverable_sha256: string
+            numeric_preflight: string
+            findings: array
+            limitations: array
+            context_refs: array
+            source_refs: array
+          field_equals:
+            task_brief:
+              input: task_brief
+            delivery_kind:
+              literal: qualitative_decision
+            review_status:
+              literal: ready
+            unresolved_blockers:
+              literal: 0
+            numeric_preflight:
+              literal: not_applicable
+          artifact_refs: context_refs
   - id: human_review
     type: user_approval
-    prompt: Review the draft, decision-challenge findings, unresolved material issues, and intended consequences. Approve only when the deliverable is fit to release; otherwise leave the workflow unapproved and revise it.
+    prompt: >-
+      Review the exact final output path and recorded SHA-256, accepted review artifact, limitations and
+      decision consequences. Do not approve a draft or changed file. If rejected, record the reason and
+      cancel/restart with revised inputs. Human confirmation uses a separate trusted terminal; never let an Agent approve.
     risk_level: high
-    impact: Releases a consequential business analysis or recommendation after human review.
-  - id: finalize_output
-    type: agent_task
-    instruction: Apply the human review outcome and prepare the final deliverable using the client's normal output mechanism. Do not modify authoritative WBO knowledge assets.
-  - id: distill_learning
-    type: skill
-    name: organizational-learning:learning-distill
-    task: Review the completed work and final deliverable. Create only source-backed draft knowledge or rule proposals; do not automatically promote, overwrite, commit, or publish them.
+    impact: Review of a consequential business deliverable; publish only after successful run finish.
