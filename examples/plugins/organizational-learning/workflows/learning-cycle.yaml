@@ -1,0 +1,32 @@
+id: learning-cycle
+name: Organizational learning cycle
+version: 1.0.0
+description: Optional L2 workflow for context preparation, task execution, pre-delivery challenge, human review, and evidence-backed learning.
+inputs:
+  - id: task_brief
+    type: text
+    required: true
+steps:
+  - id: prepare_context
+    type: skill
+    name: organizational-learning:context-prepare
+    task: Read task_brief from the immutable run input snapshot. Prepare only the business context needed for this task and identify stale or conflicting knowledge.
+  - id: execute_task
+    type: agent_task
+    instruction: Execute task_brief using the prepared context. Keep facts, calculations, inferences, and unknowns distinct. Produce a draft, not a released conclusion.
+  - id: challenge_decision
+    type: skill
+    name: organizational-learning:decision-challenge
+    task: Review the draft and challenge only decision-driving claims before delivery. Revise material errors and record unresolved limitations.
+  - id: human_review
+    type: user_approval
+    prompt: Review the draft, decision-challenge findings, unresolved material issues, and intended consequences. Approve only when the deliverable is fit to release; otherwise leave the workflow unapproved and revise it.
+    risk_level: high
+    impact: Releases a consequential business analysis or recommendation after human review.
+  - id: finalize_output
+    type: agent_task
+    instruction: Apply the human review outcome and prepare the final deliverable using the client's normal output mechanism. Do not modify authoritative WBO knowledge assets.
+  - id: distill_learning
+    type: skill
+    name: organizational-learning:learning-distill
+    task: Review the completed work and final deliverable. Create only source-backed draft knowledge or rule proposals; do not automatically promote, overwrite, commit, or publish them.

@@ -1,0 +1,15 @@
+schema_version: 1
+id: organizational-learning
+name: "Organizational Knowledge and Learning"
+version: "0.1.0"
+layer: department
+department: "cross-functional"
+description: "Task-scoped business context, pre-delivery decision challenge, and evidence-backed learning for WBO workspaces."
+min_wbo_version: "0.5.1"
+depends_on: []
+requires_tools: []
+exports:
+  skills_dir: skills
+  workflows_dir: workflows
+  templates_dir: templates
+  metrics_dir: metrics
