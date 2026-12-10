@@ -13,7 +13,7 @@ from wbo.cli import main
 from wbo.ingest import ingest_pending, ingest_source
 from wbo.plugins import install_plugin, set_plugin_enabled, validate_active_plugin_set
 from wbo.search import search_workspace
-from wbo.source_registry import load_registry, reference
+from wbo.source_registry import find_source, find_version, load_registry, reference
 from wbo.validate import validate_workspace
 from wbo.workflow import load_workflow, validate_workflow
 from wbo.workspace import init_workspace
@@ -205,8 +205,10 @@ def test_numeric_report_rejects_wrong_figures_and_requires_reapproval(ws, monkey
     source_path = ws / "inbox" / "sample.csv"
     source_path.write_text("item,amount\nA,12\nB,8\n", encoding="utf-8")
     ing = ingest_source(ws, source_path)
-    src = next(item for item in load_registry(ws)["sources"] if item["id"] == ing["source_id"])
-    version = next(v for v in src["versions"] if v["sha256"] == ing["source_sha256"])
+    src = find_source(load_registry(ws), ing["source_id"])
+    assert src is not None
+    version = find_version(src, ing["source_sha256"])
+    assert version is not None
     refs = [reference(src, version)]
     run = _start(ws, numeric=True)
     rid = run["run_id"]
