@@ -4,7 +4,7 @@ WBO 0.5.2 is a local-first workspace for retaining work knowledge, reusable Agen
 
 ## Quick start
 
-[中文 Agent 使用说明](docs/usage-zh-CN.md) gives copyable prompts for setup, source extraction, reports, and department plugins.
+[中文 Agent 使用说明](docs/usage-zh-CN.md) gives copyable prompts for setup, source extraction, reports, and department plugins. For the combined context and organizational-learning workflow, see the [组织知识与学习插件安装与使用说明](examples/plugins/organizational-learning/README.md).
 
 Requirements: Python 3.10+ and Git.
 
@@ -112,7 +112,7 @@ Completion uses the metric catalog archived at run start, with its hash in the v
 
 Scaffold a new plugin repository with `wbo plugin init <path> --id <dept_id>` (guided by the built-in `plugin-authoring` Skill) and install read-only versioned baseline (`layer: baseline`) or department (`layer: department`) plugins from independent repositories with `wbo plugin install <path>`. Snapshots are archived under `.wbo/plugins/<id>/<version>/` and locked with Merkle tree hashes in `manifests/plugins-lock.json`. An optional `manifests/workspace-policy.yaml` defines mandatory baseline plugins, allowed version ranges and mandatory numeric report checks. Declarative plugins export namespaced metrics, Skills (`<plugin_id>:<skill>`), Workflows (`<plugin_id>:<workflow.yaml>`) and templates without executing arbitrary plugin code inside WBO; external authorized CLIs remain independent and are checked only for presence via `requires_tools`.
 
-A reference implementation combining task-scoped context, pre-delivery decision review and evidence-backed learning is available in [examples/plugins/organizational-learning](examples/plugins/organizational-learning/README.md). Copy that plugin directory (from the repository or bundled WBO resources) to an independent location outside the WBO checkout and workspace before installing it. It includes qualitative decision-record and numeric-report workflows, isolated learning candidates, and versioned Skill references; see the plugin's Agent-first Chinese README.
+The optional [组织知识与学习插件安装与使用说明](examples/plugins/organizational-learning/README.md) explains the design, Agent-led installation and updates, when to call or skip the plugin, its qualitative and numeric-report workflows, isolated learning candidates, security boundaries, and evaluation approach. The [plugin source directory](examples/plugins/organizational-learning/) contains the declarative package. Copy the complete plugin directory (from the repository or bundled WBO resources) to an independent location outside the WBO checkout and workspace before installing it.
 
 ## Workspace layout
 
