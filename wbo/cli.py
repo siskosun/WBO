@@ -35,6 +35,7 @@ from .report_evidence import validate_report_evidence
 from .validation_common import error as validation_error, exit_code as validation_exit_code, result_base
 from .workflow import list_workflows,load_workflow
 from .workspace import builtin_skills,init_workspace,resolve_workspace
+from . import continuity_cli
 
 def _parser():
     parser=argparse.ArgumentParser(prog="wbo",description="Wanba Business OS local workspace tools")
@@ -106,6 +107,7 @@ def _parser():
     item=rs.add_parser("finish");item.add_argument("run_id");item.add_argument("--status",required=True,choices=("completed","failed","cancelled"));item.add_argument("-w","--workspace");item.add_argument("--summary",default="")
     item=rs.add_parser("list");item.add_argument("-w","--workspace")
     item=rs.add_parser("anchor");item.add_argument("-w","--workspace")
+    continuity_cli.add_parser(commands)
     return parser
 
 def _write_utf8(text):
@@ -147,6 +149,8 @@ def main(argv=None):
             _write_utf8(render_guide(workspace))
             return 0
         workspace=resolve_workspace(getattr(args,"workspace",None))
+        if args.command=="continuity":
+            _emit(continuity_cli.run(workspace,args));return 0
         if args.command=="status":
             manifest=workspace/"manifests"/"sources.json"
             summary=json.loads(manifest.read_text(encoding="utf-8")).get("summary") if manifest.exists() else None
@@ -282,6 +286,8 @@ def main(argv=None):
             _emit(result)
             return 0
     except Exception as exc:
+        if args.command == "continuity":
+            _emit({"schema_version":1,"ok":False,"status":"error","errors":[{"code":"CONTINUITY_ERROR","message":str(exc)}],"ledger_revision":None,"result":None});return 2
         if args.command == "data" or (args.command == "report" and args.report_command == "evidence-validate"):
             result = validation_error(result_base(args.manifest), "COMMAND_ERROR", exc)
             _emit(result)

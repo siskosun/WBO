@@ -1,0 +1,23 @@
+# Fact continuity v2
+
+Base: WBO 0.5.2, 0cf1828. Local, task-scoped evidence and verification, not an Agent runtime.
+
+## Core contract
+
+- One append-only JSONL event log per ledger; SHA-256 chain detects accidental corruption, not adversarial same-user writes. State and brief are rebuildable projections; no persisted derived fact events.
+- Session binding uses workspace, client, session and explicit task key. A new task does not overwrite the previous ledger. Archived tasks are read-only. The first implementation serializes short operations with one workspace lock to make session switching atomic.
+- Set definitions are immutable. Non-empty, confirmed entity grain, identity namespace, universe, membership snapshot and scope must align. Unknown is never equal to unknown. A different scope requires a different set ID.
+- Fact values are decimal strings; cardinality arithmetic is exact nonnegative integers. Rounded, approximate, expected values are recorded, not used for exact set operations.
+- Relations are evidence-bearing objects. Assumptions remain assumptions. The synthetic A=144, B=52, I=18 case returns 34 only conditionally on I=A intersection B. The guard asks only about this missing relation. Without the relation the guard must not silently use 18.
+- For common universe U, max(0, A+B-U) <= intersection <= min(A,B), and A+B-intersection <= U. Disjoint sets cannot violate the lower bound. If U's size is unknown only applicable bounds are checked.
+- Conflicting observations are disputed; no newest-wins. Explicit evidence-backed supersession retains the original event. Derived results are recalculated.
+- Origin sets are retained. Ordered verification dimensions use a minimum, not a single confidence score. Computation performed by the evaluator is recorded separately from the upstream trust floor.
+- Structured assertions that are literally present in a captured prompt or registered extraction can confirm set/relationship definitions; arbitrary prose extraction is not equivalent to proof. A matched locator is not semantic entailment. Hash-only capture cannot verify a quote. Capture of prompt body is opt-in.
+- Guard checks target expression and explicit aliases; it is not a general natural-language parser. Only generated clarification text can receive a one-use credential, tied to the current ledger revision and active binding.
+- Chat facts do not become formal report evidence; existing pinned source and numeric recomputation gates remain mandatory.
+
+## Scope and verification
+
+P0: ledger, schema, intersection and difference evaluator, conditional results, CLI, guard, tests.
+P1: host-specific adapters and answer checks, cohort plugin schemas and pinned evidence bridge.
+Real-client behavior must be evaluated separately from deterministic tests. Track duplicate questions, false blocks, relation binding mistakes, conditional correctness, numeric errors and context overhead. Hooks are convenience guardrails, not a security boundary. Do not assert full client coverage from mock tests.
