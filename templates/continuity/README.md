@@ -86,7 +86,7 @@ WBO 提供 WorkBuddy Desktop 插件市场适配器。账本、事实校验和集
 - 当前不注册 WorkBuddy Stop 数字校验：公开 Stop 输入示例没有最终回复文本。当前也没有 MessageDisplay 适配；账本通过写入时更新 brief，不依赖 PreCompact。
 - 不要在真实 WorkBuddy 客户端确认 `tool_response.answers` 的来源、答案与问题关联及选项匹配之前，启用 `confirm_tool_answers`。
 
-详细安装、排错和客户端验收见 [WorkBuddy Hook 接入说明](workbuddy.md) 与 [插件 README](../../integrations/workbuddy/fact-continuity/README.md)。
+详细安装、排错和客户端验收见 [WorkBuddy Hook 接入说明](workbuddy.md) 与 [插件 README](https://github.com/siskosun/WBO/blob/main/integrations/workbuddy/fact-continuity/README.md)。
 
 ### Claude Code 可选 Hook
 
