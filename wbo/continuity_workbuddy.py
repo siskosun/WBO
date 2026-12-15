@@ -130,7 +130,7 @@ def _context(store: LedgerStore, ledger_id: str, event: str, receipt: dict[str, 
 
 def _deny_question(reason: str) -> dict[str, Any]:
     return {
-        "continue": False,
+        "continue": True,
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",

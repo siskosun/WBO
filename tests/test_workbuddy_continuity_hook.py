@@ -105,7 +105,7 @@ def test_pre_tool_use_denies_known_cohort_question_without_current_credential(tm
                              "cwd": str(workspace), "tool_name": "AskUserQuestion",
                              "tool_input": {"questions": [{"question": "How many Group A accounts?",
                                                            "options": [{"label": "10"}, {"label": "20"}]}]}})
-    assert output["continue"] is False
+    assert output["continue"] is True
     assert output["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert output["hookSpecificOutput"]["permissionDecisionReason"].startswith("WBO fact-continuity guard:")
 
@@ -158,7 +158,7 @@ def test_pre_tool_use_blocks_numeric_cohort_question_without_set_label(tmp_path)
         "tool_input": {"questions": [{"question": "How many accounts are in the 144-user group?",
                                      "options": [{"label": "Yes"}, {"label": "No"}]}]},
     })
-    assert output["continue"] is False
+    assert output["continue"] is True
     assert output["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
@@ -176,7 +176,7 @@ def test_pre_tool_use_checks_option_labels_for_known_cohorts(tmp_path):
         "tool_input": {"questions": [{"question": "Which cohort should I use?",
                                      "options": [{"label": "Group A"}, {"label": "Other"}]}]},
     })
-    assert output["continue"] is False
+    assert output["continue"] is True
     assert output["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
