@@ -105,6 +105,7 @@ def test_pre_tool_use_denies_known_cohort_question_without_current_credential(tm
                              "cwd": str(workspace), "tool_name": "AskUserQuestion",
                              "tool_input": {"questions": [{"question": "How many Group A accounts?",
                                                            "options": [{"label": "10"}, {"label": "20"}]}]}})
+    assert output["continue"] is False
     assert output["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert output["hookSpecificOutput"]["permissionDecisionReason"].startswith("WBO fact-continuity guard:")
 
@@ -174,6 +175,7 @@ def test_pre_tool_use_checks_option_labels_for_known_cohorts(tmp_path):
         "tool_input": {"questions": [{"question": "Which cohort should I use?",
                                      "options": [{"label": "Group A"}, {"label": "Other"}]}]},
     })
+    assert output["continue"] is False
     assert output["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
@@ -235,33 +237,31 @@ def test_post_tool_use_confirmation_is_opt_in_and_bound_to_tool_call(tmp_path, m
                         "answer": "Yes", "options": ["Yes", "No"]}
 
 
-def test_post_tool_use_uses_generation_id_for_exact_guarded_answer(tmp_path):
+def test_post_tool_use_uses_consumed_guard_when_tool_use_id_is_not_exposed(tmp_path):
     workspace, store = _workspace(tmp_path, confirm=True)
-    handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": "wb-session-generation-id",
+    session = "wb-session-no-call-id"
+    handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": session,
                     "cwd": str(workspace), "prompt": "Review the activity cohorts."})
-    ledger_id = store.active("workbuddy", "wb-session-generation-id")
+    ledger_id = store.active("workbuddy", session)
     guard = _conditional_question(store, ledger_id)
     question = guard["clarification_question"]
-    generation_id = "wb-generation-7"
     tool_input = {
         "questions": [{"question": question, "options": [{"label": "Yes"}, {"label": "No"}]}],
     }
     pre = handle_payload({
         "hook_event_name": "PreToolUse",
-        "session_id": "wb-session-generation-id",
+        "session_id": session,
         "cwd": str(workspace),
         "tool_name": "AskUserQuestion",
-        "generation_id": generation_id,
         "tool_input": tool_input,
     })
     assert pre == {"continue": True}
 
     post = handle_payload({
         "hook_event_name": "PostToolUse",
-        "session_id": "wb-session-generation-id",
+        "session_id": session,
         "cwd": str(workspace),
         "tool_name": "AskUserQuestion",
-        "generation_id": generation_id,
         "tool_input": {**tool_input, "answers": {question: "Yes"}},
         "tool_response": {},
     })
