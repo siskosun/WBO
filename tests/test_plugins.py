@@ -370,3 +370,37 @@ def test_plugin_init_scaffolds_valid_department_and_baseline_plugins(tmp_path):
     assert main(["metrics", "validate", "-w", str(ws)]) == 0
     assert main(["workflows", "validate", "-w", str(ws)]) == 0
     assert validate_workspace(ws)["ok"]
+
+
+def test_cohort_export_is_declarative_and_validated(tmp_path):
+    ws = tmp_path / "ws"
+    init_workspace(ws)
+    plugin = _make_plugin(ws.parent, "cohort-demo")
+    (plugin / "cohorts").mkdir()
+    (plugin / "cohorts" / "cohorts.yaml").write_text(
+        yaml.safe_dump({"schema_version": 1, "cohorts": [{
+            "id": "active_payers", "label": "Active payers", "aliases": ["payers"],
+            "entity_grain": "account_id", "required_scope": ["period", "tenant"],
+            "allowed_measure_types": ["cardinality"], "definition": "Accounts with a payment."
+        }]}, sort_keys=False), encoding="utf-8")
+    manifest = yaml.safe_load((plugin / "plugin.yaml").read_text(encoding="utf-8"))
+    manifest["exports"] = {"cohorts_dir": "cohorts"}
+    (plugin / "plugin.yaml").write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+    installed = install_plugin(ws, plugin)
+    assert installed["status"] == "installed"
+    assert validate_active_plugin_set(ws)["ok"]
+    snapshot = ws / ".wbo" / "plugins" / "cohort-demo" / "1.0.0"
+    (snapshot / "cohorts" / "cohorts.yaml").write_text(
+        "schema_version: 1\ncohorts:\n  - id: bad\n    label: Bad\n    entity_grain: account\n    required_scope: [period]\n    definition: Bad\n    hooks: [evil]\n",
+        encoding="utf-8")
+    assert not validate_active_plugin_set(ws)["ok"]
+
+
+def test_cohort_contract_rejects_duplicate_yaml_keys(tmp_path):
+    from wbo.plugins import _validate_plugin_cohorts
+    plugin=_make_plugin(tmp_path,"cohort-duplicate")
+    (plugin/"cohorts").mkdir()
+    (plugin/"cohorts"/"bad.yaml").write_text(
+        "schema_version: 1\ncohorts: []\ncohorts: []\n",encoding="utf-8")
+    errors=_validate_plugin_cohorts("cohort-duplicate",plugin,"cohorts")
+    assert errors and "unique strings" in errors[0]

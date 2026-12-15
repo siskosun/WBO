@@ -114,6 +114,21 @@ Scaffold a new plugin repository with `wbo plugin init <path> --id <dept_id>` (g
 
 The optional [组织知识与学习插件安装与使用说明](examples/plugins/organizational-learning/README.md) explains the design, Agent-led installation and updates, when to call or skip the plugin, its qualitative and numeric-report workflows, isolated learning candidates, security boundaries, and evaluation approach. The [plugin source directory](examples/plugins/organizational-learning/) contains the declarative package. Copy the complete plugin directory (from the repository or bundled WBO resources) to an independent location outside the WBO checkout and workspace before installing it.
 
+
+## Fact continuity and question guard
+
+The optional task-local continuity ledger retains EntitySets, exact facts and evidence-bearing relations across turns. It recalculates intersections/differences from the current ledger and returns conditional results when a relation remains an assumption. It does not replace source registration or the pinned numeric report gate.
+
+    wbo continuity start --task "activity cohort review" --client "claude-code" --session-id "<host-session-id>" -w "<workspace>"
+    wbo continuity set-add set.json -w "<workspace>"
+    wbo continuity fact-add fact.json -w "<workspace>"
+    wbo continuity relation-add relation.json -w "<workspace>"
+    wbo continuity guard request.json -w "<workspace>"
+    wbo continuity answer-check answer.json -w "<workspace>"
+    wbo continuity show -w "<workspace>"
+
+The optional Claude Code adapter is documented in [Fact continuity v2](docs/fact-continuity-v2.md). Review and merge the example settings into client settings; opt in via .wbo/continuity/config.json. The adapter is best-effort and is not an OS security boundary. MessageDisplay changes display only; Stop can request a retry, but cannot rewrite the transcript. Run the real-client acceptance checks before production use.
+
 ## Workspace layout
 
 - `inbox/`, `materials/`: unprocessed source files and preserved originals.

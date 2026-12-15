@@ -14,6 +14,7 @@ import yaml
 from . import __version__
 from .filesystem import ignore_platform_metadata, is_platform_metadata
 from .metrics import _load_metrics_from_dir, load_metrics_catalog
+from .validation_common import ManifestLoader
 from .util import atomic_write_text, file_lock, safe_path, sha256_file, write_json
 
 PLUGIN_ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
@@ -176,7 +177,7 @@ def parse_plugin_manifest(plugin_root: Path) -> dict:
     exports_raw = data.get("exports", {})
     if not isinstance(exports_raw, dict):
         raise ValueError(f"Plugin {pid!r} exports must be a mapping")
-    allowed_export_keys = {"skills_dir", "workflows_dir", "templates_dir", "metrics_dir"}
+    allowed_export_keys = {"skills_dir", "workflows_dir", "templates_dir", "metrics_dir", "cohorts_dir"}
     unknown_exports = set(exports_raw) - allowed_export_keys
     if unknown_exports:
         raise ValueError(f"Plugin {pid!r} exports has unsupported keys: {sorted(unknown_exports)}")
@@ -185,6 +186,7 @@ def parse_plugin_manifest(plugin_root: Path) -> dict:
         "workflows_dir": "workflows",
         "templates_dir": "templates",
         "metrics_dir": "metrics",
+        "cohorts_dir": "cohorts",
     }
     exports = {}
     for key, default_rel in defaults.items():
@@ -342,6 +344,47 @@ def _validate_plugin_skills(plugin_id: str, snap_root: Path, skills_rel: str) ->
     return errors
 
 
+def _validate_plugin_cohorts(plugin_id: str, snap_root: Path, cohorts_rel: str) -> list[str]:
+    """Validate data-only cohort contracts. No expressions or executable hooks."""
+    errors = []
+    root = safe_path(snap_root, cohorts_rel)
+    if not root.exists():
+        return errors
+    seen = set()
+    for path in sorted(root.glob("*.yaml")) + sorted(root.glob("*.yml")):
+        if is_platform_metadata(path) or not path.is_file():
+            continue
+        try:
+            if path.stat().st_size > 256 * 1024:
+                raise ValueError("file exceeds 256 KiB")
+            data = yaml.load(path.read_text(encoding="utf-8"), Loader=ManifestLoader)
+            if not isinstance(data, dict) or set(data) != {"schema_version", "cohorts"} or type(data["schema_version"]) is not int or data["schema_version"] != 1:
+                raise ValueError("expected schema_version: 1 and cohorts only")
+            if not isinstance(data["cohorts"], list):
+                raise ValueError("cohorts must be a list")
+            for cohort in data["cohorts"]:
+                allowed = {"id", "label", "aliases", "entity_grain", "required_scope", "allowed_measure_types", "definition"}
+                if not isinstance(cohort, dict) or set(cohort) - allowed or not {"id", "label", "entity_grain", "required_scope", "definition"} <= set(cohort):
+                    raise ValueError("cohort has missing or unsupported fields")
+                cid = cohort["id"]
+                if not isinstance(cid, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", cid) or cid in seen:
+                    raise ValueError(f"invalid or duplicate cohort id: {cid!r}")
+                seen.add(cid)
+                for key in ("label", "entity_grain", "definition"):
+                    if not isinstance(cohort[key], str) or not cohort[key].strip():
+                        raise ValueError(f"{key} must be non-empty text")
+                if not isinstance(cohort["required_scope"], list) or not cohort["required_scope"] or any(not isinstance(x, str) or not x.strip() for x in cohort["required_scope"]):
+                    raise ValueError("required_scope must be a non-empty list of field names")
+                if not isinstance(cohort.get("aliases", []), list) or any(not isinstance(x, str) or not x.strip() for x in cohort.get("aliases", [])):
+                    raise ValueError("aliases must be a list of non-empty strings")
+                measures = cohort.get("allowed_measure_types", ["cardinality"])
+                if not isinstance(measures, list) or not measures or any(x not in {"cardinality", "sum", "mean", "median", "ratio", "rate", "retention", "roi", "expected_value"} for x in measures):
+                    raise ValueError("invalid allowed_measure_types")
+        except Exception as exc:
+            errors.append(f"plugin:{plugin_id}/{cohorts_rel}/{path.name}: {exc}")
+    return errors
+
+
 def validate_active_plugin_set(
     workspace: Path,
     lock_data: dict | None = None,
@@ -429,6 +472,7 @@ def validate_active_plugin_set(
                 )
 
         errors.extend(_validate_plugin_skills(pid, snap, manifest["exports"]["skills_dir"]))
+        errors.extend(_validate_plugin_cohorts(pid, snap, manifest["exports"]["cohorts_dir"]))
         active_manifests[pid] = (snap, manifest, ver_info["tree_sha256"])
 
         metrics_dir = safe_path(snap, manifest["exports"]["metrics_dir"])
@@ -810,6 +854,7 @@ def init_plugin(
             "workflows_dir": "workflows",
             "templates_dir": "templates",
             "metrics_dir": "metrics",
+            "cohorts_dir": "cohorts",
         },
     }
 
