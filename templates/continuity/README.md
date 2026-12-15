@@ -79,7 +79,7 @@ WBO 提供 WorkBuddy Desktop 插件市场适配器。账本、事实校验和集
 
 #### 数据处理与边界
 
-- 适配器只提取拼接 prompt 中最后一个可识别的 `<user_query>`。包装缺失、嵌套异常或存在无法解释的尾部文本时，会放弃本轮消息捕获，不回退到旧问题。
+- 适配器优先提取拼接 prompt 中最后一个可识别的 `<user_query>`；如果没有包装且 prompt 中没有已知宿主注入标记，则把整个 prompt 作为当前问题。若出现无法安全区分的宿主标记、异常包装或无法解释的尾部文本，则放弃本轮捕获，不回退到旧问题。
 - 默认 `capture_mode: hash_only`，不在账本中保存用户问题原文。改为 `full` 会把原文写入私有工作区，只有明确接受隐私影响后才启用。
 - `PreToolUse` 只覆盖 `AskUserQuestion`。普通自然语言提问和 `AskUserForStructuredInput` 目前不在拦截范围内，不能把它视为完整的提问安全边界。
 - Hook 或 WBO CLI 无法启动、超时或返回无效结果时，Node 包装器会输出 `{"continue":true}`，让 WorkBuddy 继续运行。此时账本注入和提问拦截也不会生效。
@@ -263,7 +263,7 @@ WorkBuddy 真实客户端验收至少检查：
 1. 插件市场能成功安装和启用插件，`/plugin validate` 或 `codebuddy plugin validate` 通过。
 2. `UserPromptSubmit` 能恢复正确的 WorkBuddy 会话账本，并注入当前账本 ID 和 brief；hash-only 模式不暴露原文。
 3. 未持有凭证的已知集合 `AskUserQuestion` 会被拒绝；使用当前 Guard 生成的完全相同问题后，只能消费一次凭证。
-4. 无关的普通结构化问题不会被拦截；自然语言提问和 `AskUserForStructuredInput` 仍属于已知覆盖缺口。
+4. 不涉及已登记集合名称或已知人数的结构化问题应继续放行；自然语言提问和 `AskUserForStructuredInput` 仍属于已知覆盖缺口。
 5. WBO 不可用或 Hook 返回异常时，WorkBuddy 能继续运行，同时明确记录账本注入和提问拦截没有生效。
 6. `PostToolUse` 答案来源和调用关联尚未核实前，保持 `confirm_tool_answers: false`。
 
