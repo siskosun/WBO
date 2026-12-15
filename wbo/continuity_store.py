@@ -591,7 +591,7 @@ class LedgerStore:
                 if fact["state"] not in ("active", "disputed") or fact["measure"]["type"] != "cardinality":
                     continue
                 value = str(decimal_value(fact["measure"]["value"]).normalize())
-                if re.search(r"(?<![\\d.])"+re.escape(value)+r"(?![\\d.])", question):
+                if re.search(r"(?<![\d.])"+re.escape(value)+r"(?![\d.])", question):
                     numeric_candidates.add(fact["set_id"])
             unmapped = (mentioned | numeric_candidates) - involved
             if len(unmapped) > 1:
