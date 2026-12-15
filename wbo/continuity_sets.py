@@ -27,10 +27,14 @@ def _val(fact):
 
 def _result(value, facts, sets, relations, unit, conditional):
     items = facts + sets + relations
-    conditional = set(conditional) | {f["fact_id"] for f in facts if f.get("assertion_status") != "reported"}
-    return {"decision": "conditional_answer" if conditional else "answer",
+    relation_conditions = sorted(set(conditional))
+    unverified_facts = sorted(f["fact_id"] for f in facts if f.get("assertion_status") != "reported")
+    unconfirmed_sets = sorted(s["set_id"] for s in sets if s.get("definition_status") != "confirmed")
+    conditional_result = bool(relation_conditions or unverified_facts or unconfirmed_sets)
+    return {"decision": "conditional_answer" if conditional_result else "answer",
             "result": {"value": str(value), "unit": unit, "exactness": "exact"},
-            "conditional_on": sorted(conditional),
+            "conditional_on": relation_conditions,
+            "unverified_fact_ids": unverified_facts, "unconfirmed_set_ids": unconfirmed_sets,
             "used_fact_ids": sorted({f["fact_id"] for f in facts}),
             "used_set_ids": sorted({s["set_id"] for s in sets}),
             "used_relation_ids": sorted({r["relation_id"] for r in relations}),
@@ -206,7 +210,7 @@ def check_answer(state, answer):
         aliases = [a for a in [group["label"], *group.get("aliases", [])] if isinstance(a, str) and len(a) >= 2]
         allowed = set()
         for fact in state["facts"].values():
-            if fact["state"] == "active" and fact["measure"]["type"] == "cardinality" and fact["measure"]["exactness"] == "exact":
+            if fact["set_id"] == sid and fact["state"] == "active" and fact["measure"]["type"] == "cardinality" and fact["measure"]["exactness"] == "exact":
                 allowed.add(str(decimal_value(fact["measure"]["value"]).normalize()))
         for item in state.get("derived", []):
             if item.get("decision") in ("answer", "conditional_answer") and sid in item.get("used_set_ids", []) and item.get("result", {}).get("exactness") == "exact":

@@ -575,7 +575,61 @@ class LedgerStore:
             return self.consume(ledger_id, candidates[0]["guard_id"], question,
                                 client=client, session=session, task_key=task_key)
 
-    def consume(self, ledger_id, guard_id, question, *, client, session, task_key="default", tool_name="AskUserQuestion"):
+    def consume_question(self, ledger_id, question, *, client, session, task_key="default", tool_use_id=None):
+        key = self._binding(client, session, task_key)
+        with file_lock(self.lock):
+            active = self._index(self._all()).get(tuple(key))
+            if not active or active["archived"]:
+                raise ValueError("no_active_ledger")
+            ledger_id = active["ledger_id"]
+            state = _replay(self._events(ledger_id))
+            candidates = [g for g in state["guards"].values()
+                          if g.get("question_hash") == raw_digest(question)
+                          and g.get("decision") in ("clarify", "conditional_answer", "reconfirm")
+                          and g.get("issued_revision") == state["ledger_revision"]
+                          and g["guard_id"] not in state["consumed"]]
+            if len(candidates) != 1:
+                raise ValueError("Question does not match exactly one current unconsumed credential")
+            guard_id = candidates[0]["guard_id"]
+        return self.consume(ledger_id, guard_id, question, client=client, session=session,
+                            task_key=task_key, tool_use_id=tool_use_id)
+
+    def confirm_from_tool_answer(self, ledger_id, *, tool_use_id, question, answer, options):
+        text(tool_use_id, "tool_use_id")
+        text(question, "question")
+        text(answer, "answer")
+        if not isinstance(options, list) or answer not in options:
+            raise ValueError("Answer must be one of the displayed options")
+        affirmative = {"yes", "yes, confirm", "confirm", "true", "是", "对", "确认", "正确"}
+        if answer.strip().casefold() not in affirmative:
+            return {"confirmed": False, "reason": "answer_not_affirmative"}
+        with file_lock(self.lock):
+            events = self._events(ledger_id)
+            state = _replay(events)
+            matches = [g for g in state["guards"].values()
+                       if g.get("question_hash") == raw_digest(question)
+                       and g.get("decision") == "conditional_answer"
+                       and g.get("relation_ids")
+                       and g.get("consumption", {}).get("tool_use_id") == tool_use_id
+                       and g["guard_id"] in state["consumed"]]
+            if len(matches) != 1 or len(matches[0]["relation_ids"]) != 1:
+                raise ValueError("Tool answer is not bound to exactly one consumed relation question")
+            relation_id = matches[0]["relation_ids"][0]
+            relation = state["relations"].get(relation_id)
+            if not relation or relation["status"] != "assumption":
+                raise ValueError("Relation is no longer an assumption")
+            evidence = {"origin":"tool_result", "origins":["tool_result"], "provenance_refs":[tool_use_id],
+                        "evidence_refs":[{"kind":"ask_user_question","tool_use_id":tool_use_id,
+                                          "question_hash":raw_digest(question),"answer":answer}],
+                        "verification":{"source_integrity":"not_checked","locator":"not_applicable",
+                        "calculation":"not_applicable","execution":"not_applicable","semantic":"reviewed"}}
+            self._append(ledger_id, events, "tool_answer_observed", {"tool_use_id":tool_use_id,
+                         "question_hash":raw_digest(question), "answer":answer, "relation_id":relation_id})
+            self._append(ledger_id, events, "relation_confirmed", {"relation_id":relation_id,
+                         "evidence":evidence, "reason":"affirmative AskUserQuestion response"})
+            return {"confirmed":True,"relation_id":relation_id,"state":self._project(events)}
+
+    def consume(self, ledger_id, guard_id, question, *, client, session, task_key="default", tool_name="AskUserQuestion", tool_use_id=None):
         key = self._binding(client, session, task_key)
         if tool_name != "AskUserQuestion":
             raise ValueError("Unsupported question tool")
@@ -590,6 +644,6 @@ class LedgerStore:
                 or g["decision"] not in ("clarify", "conditional_answer", "reconfirm")
                 or g["question_hash"] != raw_digest(question)):
                 raise ValueError("Missing, stale, mismatched or consumed question credential")
-            self._append(ledger_id, events, "credential_consumed", {"guard_id": guard_id, "question_hash": g["question_hash"], "binding": key})
+            self._append(ledger_id, events, "credential_consumed", {"guard_id": guard_id, "question_hash": g["question_hash"], "binding": key, "tool_use_id": tool_use_id})
             self._project(events)
             return {"guard_id": guard_id, "relation_ids": g["relation_ids"], "ok": True}

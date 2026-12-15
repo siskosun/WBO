@@ -35,3 +35,8 @@ The optional `exports.cohorts_dir` is included in the immutable plugin tree hash
 ## Chat answer checking
 
 `answer-check` checks only numeric tokens in sentences anchored to an explicit registered set label or alias against active exact cardinality facts and current exact derived results. It does not parse general natural language, infer units or establish semantic entailment. Unanchored numbers return `not_assessed`; mismatches can trigger a Stop correction. Client replay tests are required before treating the hook as effective.
+
+
+## Claude Code adapter
+
+The optional command-hook adapter is `templates/hooks/claude_continuity.py`; merge `templates/hooks/claude-continuity-settings.example.json` into project settings after review. Enable it with `.wbo/continuity/config.json` set to `{ "enabled": true, "capture_mode": "hash_only", "display_guard": true }`. SessionStart binds the session and adds brief context; UserPromptSubmit records a hash-only prompt receipt; PreToolUse checks a single AskUserQuestion against a current text-bound credential; PostToolUse confirms a single relation only from an affirmative option returned for that exact consumed tool call; MessageDisplay buffers each assistant message until its final batch and replaces the display on a deterministic mismatch; Stop requests correction once. MessageDisplay is display-only and fail-open on hook failure. The adapter is Claude-specific; actual client tests are required before production reliance. Same-OS-user access means this is not a security boundary.

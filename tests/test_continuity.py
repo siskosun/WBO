@@ -213,3 +213,26 @@ def test_consume_question_by_text(ledger):
     store.consume_question(lid,g["clarification_question"],client="test",session="session")
     with pytest.raises(ValueError):
         store.consume_question(lid,g["clarification_question"],client="test",session="session")
+
+
+def test_tool_answer_confirms_only_bound_relation(ledger):
+    store,lid=ledger
+    a,b,i,fa,fb,fi,r,req=example(store,lid)
+    relation=store.add_relation(lid,r)["object"]
+    guard=store.guard(lid,req)
+    store.consume_question(lid,guard["clarification_question"],client="test",session="session",tool_use_id="toolu-test")
+    answer=store.confirm_from_tool_answer(lid,tool_use_id="toolu-test",question=guard["clarification_question"],
+        answer="是",options=["是","否"])
+    assert answer["confirmed"] and answer["relation_id"]==relation["relation_id"]
+    assert store.guard(lid,req)["decision"]=="answer"
+
+def test_tool_answer_does_not_confirm_unrelated_or_negative(ledger):
+    store,lid=ledger
+    a,b,i,fa,fb,fi,r,req=example(store,lid)
+    relation=store.add_relation(lid,r)["object"]
+    guard=store.guard(lid,req)
+    store.consume_question(lid,guard["clarification_question"],client="test",session="session",tool_use_id="toolu-test")
+    result=store.confirm_from_tool_answer(lid,tool_use_id="toolu-test",question=guard["clarification_question"],
+        answer="否",options=["是","否"])
+    assert not result["confirmed"]
+    assert store.show(lid)["relations"][relation["relation_id"]]["status"]=="assumption"
