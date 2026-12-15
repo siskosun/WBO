@@ -36,7 +36,7 @@ Answer directly on answer. On conditional_answer retain conditional_on, unverifi
 
 ## Client acceptance
 
-Use a disposable private workspace and synthetic data. Example settings require a Claude Code version supporting onFailure:block (2.1.295+ per official hooks reference). Keep display_guard and confirm_tool_answers disabled until those events are verified in the real client.
+Use a disposable private workspace and synthetic data. WorkBuddy's plugin-level PreToolUse guard should be tested immediately after installation. Keep display_guard and confirm_tool_answers disabled until corresponding events and answer payloads are verified in the real client. Claude Code's example settings separately require a version supporting onFailure:block (2.1.295+ per official hooks reference).
 
 1. Record client version and verify /hooks or /status; verify each user prompt receives the active ledger ID and receipt, including resume.
 2. Check that a known-count AskUserQuestion is denied and a generated clarification passes only once. Check stale evidence and task switches. Verify conditional calculation and missing-scope blocks.
