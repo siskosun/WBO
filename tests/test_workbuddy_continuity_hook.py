@@ -160,6 +160,23 @@ def test_pre_tool_use_blocks_numeric_cohort_question_without_set_label(tmp_path)
     assert output["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
+def test_pre_tool_use_checks_option_labels_for_known_cohorts(tmp_path):
+    workspace, store = _workspace(tmp_path)
+    handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": "wb-session-option-anchor",
+                    "cwd": str(workspace), "prompt": "Review the cohorts."})
+    ledger_id = store.active("workbuddy", "wb-session-option-anchor")
+    _set(store, ledger_id, "Group A", 144)
+    output = handle_payload({
+        "hook_event_name": "PreToolUse",
+        "session_id": "wb-session-option-anchor",
+        "cwd": str(workspace),
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"questions": [{"question": "Which cohort should I use?",
+                                     "options": [{"label": "Group A"}, {"label": "Other"}]}]},
+    })
+    assert output["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
 def test_pre_tool_use_allows_unanchored_question(tmp_path):
     workspace, store = _workspace(tmp_path)
     handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": "wb-session-unrelated",

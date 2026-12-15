@@ -167,6 +167,14 @@ def _has_ledger_anchor(state: dict[str, Any], question: str) -> bool:
     return any(decimal_value(token) in counts for token in numbers if len(token) <= 100)
 
 
+def _question_anchor_text(question: Mapping[str, Any]) -> str:
+    parts = [question.get("question", ""), question.get("header", "")]
+    for option in question.get("options", []):
+        if isinstance(option, dict):
+            parts.extend((option.get("label", ""), option.get("description", "")))
+    return "\n".join(part for part in parts if isinstance(part, str))
+
+
 def _pre_tool_use(store: LedgerStore, ledger_id: str, session: str, payload: Mapping[str, Any]) -> dict[str, Any]:
     if payload.get("tool_name") != "AskUserQuestion":
         return _continue()
@@ -180,7 +188,7 @@ def _pre_tool_use(store: LedgerStore, ledger_id: str, session: str, payload: Map
             question for question in questions
             if isinstance(question, dict)
             and isinstance(question.get("question"), str)
-            and _has_ledger_anchor(state, question["question"])
+            and _has_ledger_anchor(state, _question_anchor_text(question))
         ]
         if not anchored:
             return _continue()
