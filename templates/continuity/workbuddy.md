@@ -9,7 +9,6 @@
 - WBO CLI 对 WorkBuddy Hook 进程可见；在相同环境的终端运行 `wbo continuity --help` 应成功。
 - 已初始化私有 WBO 工作区，并创建 `.wbo/continuity/config.json`。
 - WorkBuddy 进程环境中设置 `WBO_WORKSPACE`；只有当项目当前目录本身就是 WBO 工作区时才可以省略。
-- 本适配器只使用 `command` 类型插件 Hook。`CODEBUDDY_DISABLE_EXTENDED_PLUGIN_HOOKS` 回退开关仍允许 command Hook，只限制其他类型的插件 Hook。
 
 如果 WBO CLI 不在 PATH 中，设置 `WBO_EXECUTABLE` 为 `wbo.exe` 或 `wbo` 的绝对路径。插件级 Node 包装脚本会使用这个变量。注意，可选用户级 settings 配置直接调用 `wbo`，因此还必须把 WBO 的 Scripts 目录加入 WorkBuddy 的 PATH。
 

@@ -21,7 +21,6 @@ The Hook runs a small Node wrapper which invokes `wbo continuity hook workbuddy`
 - WBO installed in an environment visible to WorkBuddy's Hook process. In a terminal opened with the same user environment, `wbo continuity --help` must work.
 - A WBO workspace initialized with `wbo init`.
 - `WBO_WORKSPACE` set in the WorkBuddy process environment, unless the WorkBuddy project working directory is itself the WBO workspace.
-- This adapter uses only `command`-type plugin Hooks. The `CODEBUDDY_DISABLE_EXTENDED_PLUGIN_HOOKS` rollback flag still permits command Hooks; it only rejects the non-command plugin Hook types.
 
 If the WBO executable is not on PATH, set `WBO_EXECUTABLE` to its absolute path (for example, the WBO venv's `Scripts/wbo.exe` on Windows) in the environment inherited by WorkBuddy. The plugin-level Node wrapper uses this variable. The optional user-level settings invoke `wbo` directly, so those settings additionally require the WBO Scripts directory to be on WorkBuddy's PATH.
 
