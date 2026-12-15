@@ -70,7 +70,7 @@ The guard does not intercept ordinary natural-language questions typed directly 
 
 ## Verify
 
-1. In the same environment used by WorkBuddy, run `wbo continuity --help`. To smoke-test the Hook CLI without waiting for input, pipe an empty JSON object: `python -c "print('{}')" | wbo continuity hook workbuddy`.
+1. Run `/plugin validate` in WorkBuddy or `codebuddy plugin validate` in the CLI to check the plugin manifest, Skills and Hook schema. In the same environment used by WorkBuddy, run `wbo continuity --help`. To smoke-test the Hook CLI without waiting for input, pipe an empty JSON object: `python -c "print('{}')" | wbo continuity hook workbuddy`.
 2. Start a new WorkBuddy session and submit a harmless test prompt.
 3. In the WBO workspace, run `wbo continuity show --ledger-id "<ledger_id>" -w "<workspace>"`. Confirm the ledger exists and the current prompt receipt is present.
 4. Confirm the injected context names the active ledger and the brief, without exposing the raw prompt in hash-only mode.
