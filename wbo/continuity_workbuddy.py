@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from .continuity_schema import decimal_value
+from .continuity_schema import decimal_value, raw_digest
 from .continuity_store import LedgerStore
 from .workspace import resolve_workspace
 
@@ -183,11 +183,22 @@ def _pre_tool_use(store: LedgerStore, ledger_id: str, session: str, payload: Map
             questions[0]["question"],
             client=CLIENT,
             session=session,
-            tool_use_id=payload.get("tool_use_id"),
+            tool_use_id=_question_call_id(payload, questions[0]["question"]),
         )
         return _continue()
     except Exception as exc:
         return _deny_question(str(exc))
+
+
+def _question_call_id(payload: Mapping[str, Any], question: str) -> str | None:
+    explicit = payload.get("tool_use_id")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    generation_id = payload.get("generation_id")
+    if isinstance(generation_id, str) and generation_id:
+        # generation_id is shared across Hook events in one assistant turn.
+        return "workbuddy:" + generation_id + ":" + raw_digest(question)
+    return None
 
 
 def _post_tool_use(
@@ -199,18 +210,20 @@ def _post_tool_use(
 ) -> dict[str, Any]:
     if not confirm_tool_answers or payload.get("tool_name") != "AskUserQuestion":
         return _continue()
-    tool_use_id = payload.get("tool_use_id")
-    if not isinstance(tool_use_id, str) or not tool_use_id:
-        _log("PostToolUse did not include tool_use_id; automatic relation confirmation was skipped.")
-        return _continue()
     tool_input = payload.get("tool_input")
     response = payload.get("tool_response")
     questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
     answers = response.get("answers") if isinstance(response, dict) else None
+    if not isinstance(answers, dict) and isinstance(tool_input, dict):
+        answers = tool_input.get("answers")
     if not isinstance(questions, list) or not isinstance(answers, dict):
         return _continue()
     for question in questions:
         if not isinstance(question, dict) or not isinstance(question.get("question"), str):
+            continue
+        call_id = _question_call_id(payload, question["question"])
+        if call_id is None:
+            _log("PostToolUse had no tool_use_id or generation_id; automatic relation confirmation was skipped.")
             continue
         answer = answers.get(question["question"])
         labels = [
@@ -222,7 +235,7 @@ def _post_tool_use(
             try:
                 store.confirm_from_tool_answer(
                     ledger_id,
-                    tool_use_id=tool_use_id,
+                    tool_use_id=call_id,
                     question=question["question"],
                     answer=answer,
                     options=labels,
