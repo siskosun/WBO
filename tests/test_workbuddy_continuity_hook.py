@@ -263,13 +263,43 @@ def test_post_tool_use_uses_consumed_guard_when_tool_use_id_is_not_exposed(tmp_p
         "session_id": session,
         "cwd": str(workspace),
         "tool_name": "AskUserQuestion",
-        "tool_input": {**tool_input, "answers": {question: "Yes"}},
-        "tool_response": {},
+        "tool_input": tool_input,
+        "tool_response": {"answers": {question: "Yes"}},
     })
     assert post == {"continue": True}
     relation = next(iter(store.show(ledger_id)["relations"].values()))
     assert relation["status"] == "confirmed"
 
+
+def test_post_tool_use_does_not_trust_model_supplied_tool_input_answers(tmp_path):
+    workspace, store = _workspace(tmp_path, confirm=True)
+    session = "wb-session-model-answer"
+    handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": session,
+                    "cwd": str(workspace), "prompt": "Review the activity cohorts."})
+    ledger_id = store.active("workbuddy", session)
+    guard = _conditional_question(store, ledger_id)
+    question = guard["clarification_question"]
+    tool_input = {
+        "questions": [{"question": question, "options": [{"label": "Yes"}, {"label": "No"}]}],
+        "answers": {question: "Yes"},
+    }
+    handle_payload({
+        "hook_event_name": "PreToolUse",
+        "session_id": session,
+        "cwd": str(workspace),
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"questions": tool_input["questions"]},
+    })
+    handle_payload({
+        "hook_event_name": "PostToolUse",
+        "session_id": session,
+        "cwd": str(workspace),
+        "tool_name": "AskUserQuestion",
+        "tool_input": tool_input,
+        "tool_response": {},
+    })
+    relation = next(iter(store.show(ledger_id)["relations"].values()))
+    assert relation["status"] == "assumption"
 
 def test_post_tool_use_skips_confirmation_when_no_correlation_id_is_available(tmp_path, monkeypatch):
     workspace, store = _workspace(tmp_path, confirm=True)
