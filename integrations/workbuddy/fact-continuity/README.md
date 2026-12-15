@@ -56,7 +56,7 @@ The plugin registers `PreToolUse` and `PostToolUse` directly. `PreToolUse` autom
 The optional settings add:
 
 - `PreToolUse` for `AskUserQuestion`: allow an unanchored question, but deny a question that mentions a registered set label or cardinality unless it exactly consumes a current, unexpired WBO Question Guard credential.
-- `PostToolUse` for `AskUserQuestion`: when `confirm_tool_answers` is explicitly enabled, accept an affirmative answer only if it matches a displayed option and the ledger contains exactly one consumed Question Guard credential for that exact question. The adapter uses `tool_use_id` when present; otherwise it retrieves the correlation ID stored with that credential. It reads answers from `tool_response.answers` or `tool_input.answers`. If neither field contains an answer map, it skips confirmation and leaves the relation as an assumption. This remains off by default.
+- `PostToolUse` for `AskUserQuestion`: when `confirm_tool_answers` is explicitly enabled, accept an affirmative answer only if it matches a displayed option and the ledger contains exactly one consumed Question Guard credential for that exact question. It reads answers only from `tool_response.answers`; it deliberately ignores `tool_input.answers`, which may be model-supplied. If the host does not provide a response answer map, it skips confirmation and leaves the relation as an assumption. This remains off by default.
 
 The guard does not intercept ordinary natural-language questions typed directly by the model. It is not an operating-system security boundary.
 
