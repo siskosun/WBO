@@ -12,12 +12,13 @@ def ledger(tmp_path):
     ws = tmp_path / "ws"
     init_workspace(ws, install_skills=False)
     store = LedgerStore(ws)
+    (store.root / "config.json").write_text(json.dumps({"capture_mode":"full"}),encoding="utf-8")
     lid = store.start("synthetic example", "test", "session")["ledger_id"]
     return store, lid
 
 def evidence(store, lid, assertion):
     quote = canonical(assertion)
-    m = store.capture(lid, quote, full=True)["object"]
+    m = store.capture(lid, quote, full=True, source_channel="host_prompt")["object"]
     return [{"kind": "session_message", "message_id": m["message_id"], "quote": quote}]
 
 def group(store, lid, label, n, **overrides):
@@ -95,20 +96,51 @@ def test_invalid_count_and_metadata(ledger):
 
 def test_bounds_and_disjoint(ledger):
     store,lid=ledger
-    # A and B share a declared universe with exact size 150.
-    u,_=group(store,lid,"U",150)
-    # Self-universe is represented by the literal U id in this fixture only;
-    # test the evaluator's universe-key lookup with an explicit synthetic state.
+    group(store,lid,"Universe",150,selection={"kind":"universe"})
     a,b,i,fa,fb,fi,r,req=example(store,lid)
-    st=store.show(lid)
-    st["sets"]["U"]=dict(st["sets"][u],set_id="U")
-    for f in st["facts"].values():
-        if f["set_id"]==u:
-            f["set_id"]="U"
     rel=store.add_relation(lid,r)["object"]
-    rel["status"]="confirmed"
-    st["relations"][rel["relation_id"]]=rel
-    assert evaluate(st,req["target_expression"])["code"]=="intersection_out_of_bounds"
+    ev=evidence(store,lid,store._assertion(rel,"relation"))
+    store.confirm_relation(lid,rel["relation_id"],ev,"synthetic assertion")
+    assert store.guard(lid,req)["code"]=="intersection_out_of_bounds"
+
+def test_disjoint_universe_bound(ledger):
+    store,lid=ledger
+    group(store,lid,"Universe",150,selection={"kind":"universe"})
+    a,b,i,fa,fb,fi,r,req=example(store,lid)
+    rel=store.add_relation(lid,{"relation_type":"disjoint","left_set_id":a,"right_set_id":b})["object"]
+    store.confirm_relation(lid,rel["relation_id"],evidence(store,lid,store._assertion(rel,"relation")),"synthetic assertion")
+    assert store.guard(lid,req)["code"]=="intersection_out_of_bounds"
+
+def test_manual_capture_cannot_confirm_and_hash_only_receipt(ledger):
+    store,lid=ledger
+    data={"label":"Synthetic group","entity_grain":"account","identity_namespace":"ns","universe_id":"U",
+          "membership_snapshot_id":"S","analysis_scope":{"period":"test"},"selection":{}}
+    quote=canonical(store._assertion(data,"set"))
+    m=store.capture(lid,quote,full=True)["object"]
+    obj=store.add_set(lid,{**data,"evidence_refs":[{"kind":"session_message","message_id":m["message_id"],"quote":quote}]})["object"]
+    assert obj["definition_status"]=="assumption"
+    m=store.capture(lid,quote,source_channel="host_prompt")["object"]
+    result=store.confirm_object(lid,"set",obj["set_id"],[{"kind":"session_message","message_id":m["message_id"],"quote":quote,"message_text":quote}],"verified hash-only receipt")
+    assert result["state"]["sets"][obj["set_id"]]["definition_status"]=="confirmed"
+    assert "message_text" not in result["state"]["sets"][obj["set_id"]]["evidence_refs"][0]
+    assert "quote" not in result["state"]["sets"][obj["set_id"]]["evidence_refs"][0]
+
+def test_removed_full_message_invalidates_definition(ledger):
+    store,lid=ledger
+    a,_=group(store,lid,"A",100)
+    obj=store.show(lid)["sets"][a]
+    mid=obj["evidence_refs"][0]["message_id"]
+    store.remove_message_content(lid,mid)
+    assert store.show(lid)["sets"][a]["definition_status"]=="disputed"
+
+def test_unverified_fact_is_conditional(ledger):
+    store,lid=ledger
+    b=store.add_set(lid,{"label":"B","entity_grain":"account","identity_namespace":"ns","universe_id":"U",
+          "membership_snapshot_id":"S","analysis_scope":{"period":"test"},"selection":{}})["object"]
+    f=store.add_fact(lid,{"set_id":b["set_id"],"measure":{"type":"cardinality","value":"42","unit":"account","exactness":"exact"}})["object"]
+    req={"question_text":"How many B accounts?", "target_expression":{"op":"cardinality","set":{"ref":b["set_id"]}}}
+    result=store.guard(lid,req)
+    assert result["decision"]=="conditional_answer" and f["fact_id"] in result["conditional_on"]
 
 def test_session_switch_archive_and_repair(ledger):
     store,lid=ledger

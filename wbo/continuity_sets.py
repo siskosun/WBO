@@ -27,6 +27,7 @@ def _val(fact):
 
 def _result(value, facts, sets, relations, unit, conditional):
     items = facts + sets + relations
+    conditional = set(conditional) | {f["fact_id"] for f in facts if f.get("assertion_status") != "reported"}
     return {"decision": "conditional_answer" if conditional else "answer",
             "result": {"value": str(value), "unit": unit, "exactness": "exact"},
             "conditional_on": sorted(conditional),
@@ -82,11 +83,14 @@ def evaluate(state, target):
     # If U is known as a registered set, check its alignment and exact cardinality.
     uid = sa["universe_id"]
     fu, eu = (None, None)
-    if uid in state["sets"]:
-        su = state["sets"][uid]
+    universes = [s for s in state["sets"].values() if s["universe_id"] == uid and s["selection"].get("kind") == "universe" and s["definition_status"] != "superseded"]
+    if len(universes) > 1:
+        return _block("ambiguous_universe_definition")
+    if universes:
+        su = universes[0]
         if alignment([sa, sb, su]):
             return _block("incompatible_universe_definition")
-        fu, eu = _count(state, uid)
+        fu, eu = _count(state, su["set_id"])
         if eu and eu != "missing_cardinality":
             return _block("invalid_universe_cardinality", cause=eu)
         if fu:

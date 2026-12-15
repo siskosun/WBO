@@ -45,7 +45,7 @@ def _base_verification():
 def _replay(events):
     s = {"schema_version": 1, "ledger_id": events[0]["ledger_id"], "task": events[0]["payload"]["task"],
          "ledger_revision": events[-1]["event_sha256"], "archived": False, "sets": {}, "facts": {},
-         "relations": {}, "messages": {}, "bindings": [], "guards": {}, "consumed": []}
+         "relations": {}, "messages": {}, "bindings": [], "guards": {}, "consumed": [], "tool_answers": {}, "answer_checks": []}
     for e in events[1:]:
         p, k = e["payload"], e["event_type"]
         if k == "session_bound":
@@ -60,8 +60,18 @@ def _replay(events):
             s["facts"][p["fact_id"]] = p.copy()
         elif k == "relation_asserted":
             s["relations"][p["relation_id"]] = p.copy()
-        elif k == "relation_confirmed":
-            s["relations"][p["relation_id"]].update(p["evidence"], status="confirmed")
+        elif k in ("relation_confirmed", "entity_set_confirmed", "fact_confirmed"):
+            collection, id_key, state_key, confirmed_state = {
+                "relation_confirmed": ("relations", "relation_id", "status", "confirmed"),
+                "entity_set_confirmed": ("sets", "set_id", "definition_status", "confirmed"),
+                "fact_confirmed": ("facts", "fact_id", "assertion_status", "reported"),
+            }[k]
+            obj = s[collection][p[id_key]]
+            origins = sorted(set(obj["origins"]) | set(p["evidence"]["origins"]))
+            lineage = sorted(set(obj["provenance_refs"]) | set(p["evidence"]["provenance_refs"]))
+            obj.update(p["evidence"])
+            obj.update(origins=origins, provenance_refs=lineage)
+            obj[state_key] = confirmed_state
         elif k == "entity_set_superseded":
             s["sets"][p["old_id"]]["definition_status"] = "superseded"
         elif k == "fact_superseded":
@@ -78,9 +88,15 @@ def _replay(events):
             s["guards"][p["guard_id"]] = {**p, "issued_revision": e["event_sha256"]}
         elif k == "credential_consumed":
             s["consumed"].append(p["guard_id"])
+            s["guards"][p["guard_id"]]["consumption"] = {**p, "consumed_revision": e["event_sha256"]}
+        elif k == "tool_answer_observed":
+            s["tool_answers"][p["tool_use_id"]] = p
         elif k == "message_content_removed":
-            s["messages"][p["message_id"]]["capture_mode"] = "unavailable"
-        elif k in ("answer_checked", "reconfirm_authorized"):
+            for mid in p["message_ids"]:
+                s["messages"][mid]["capture_mode"] = "unavailable"
+        elif k == "answer_checked":
+            s["answer_checks"].append(p)
+        elif k == "reconfirm_authorized":
             pass
         else:
             raise ValueError("Unknown ledger event: " + k)
@@ -101,6 +117,25 @@ class LedgerStore:
         self.root = safe_path(self.workspace, ".wbo/continuity")
         self.root.mkdir(parents=True, exist_ok=True)
         self.lock = safe_path(self.root, "index")
+        with file_lock(self.lock):
+            identity = safe_path(self.root, "workspace.json")
+            if not identity.exists():
+                write_json(identity, {"schema_version": 1, "workspace_id": _id()})
+            self.workspace_id = _json(identity).get("workspace_id")
+            if not isinstance(self.workspace_id, str) or not ID.fullmatch(self.workspace_id):
+                raise ValueError("Invalid continuity workspace identity")
+
+    def config(self):
+        path = safe_path(self.root, "config.json")
+        config = {"enabled": False, "capture_mode": "hash_only", "display_guard": False,
+                  "confirm_tool_answers": False}
+        if path.exists():
+            settings = _json(path)
+            fields(settings, optional=tuple(config), label="continuity configuration")
+            config.update(settings)
+        if config["capture_mode"] not in ("hash_only", "full") or any(type(config[k]) is not bool for k in ("enabled", "display_guard", "confirm_tool_answers")):
+            raise ValueError("Invalid continuity configuration")
+        return config
 
     def _directory(self, ledger_id):
         if not isinstance(ledger_id, str) or not ID.fullmatch(ledger_id):
@@ -132,6 +167,7 @@ class LedgerStore:
     def _append(self, ledger_id, events, kind, payload):
         event = {"schema_version": 1, "event_id": _id(), "ledger_id": ledger_id,
                  "seq": len(events)+1, "at": _now(), "event_type": kind, "payload": payload,
+                 "workspace_id": self.workspace_id, "actor": "local_wbo",
                  "prev_sha256": events[-1]["event_sha256"] if events else ZERO}
         event["event_sha256"] = digest(event)
         path = safe_path(self._directory(ledger_id), "events.jsonl")
@@ -176,7 +212,7 @@ class LedgerStore:
             order = max((b["order"] for s in states for b in s["bindings"]), default=0)+1
             ledger_id = _id()
             events = []
-            self._append(ledger_id, events, "ledger_created", {"task": task})
+            self._append(ledger_id, events, "ledger_created", {"task": task, "workspace_id": self.workspace_id})
             self._append(ledger_id, events, "session_bound", {"key": key, "order": order})
             state = self._project(events)
             self._index(states+[state])
@@ -191,28 +227,33 @@ class LedgerStore:
             return active["ledger_id"]
 
     def _evidence(self, s, items, *, expected=None):
-        # A matched quote establishes provenance, not semantic entailment.
-        # Exact structured declarations can confirm identity without model interpretation.
-        refs_out, origins, levels, verified = [], [], [], []
+        # A captured quote establishes provenance, not semantic entailment.
+        refs_out, origins, levels, verified, stored = [], [], [], [], []
         for item in require_list(items, "evidence_refs"):
             if not isinstance(item, dict):
                 raise ValueError("Invalid evidence reference")
             k = item.get("kind")
             verification = _base_verification()
+            entry = dict(item)
             if k == "session_message":
-                fields(item, required=("kind", "message_id", "quote"), label="message evidence")
+                fields(item, required=("kind", "message_id", "quote"), optional=("message_text",), label="message evidence")
                 m = s["messages"].get(item["message_id"])
                 if m is None:
                     raise ValueError("Unknown captured message")
                 quote = text(item["quote"], "quote")
+                raw = None
                 if m["capture_mode"] == "full":
                     raw = safe_path(self._directory(s["ledger_id"]), "messages/" + m["content_sha256"] + ".txt").read_bytes().decode("utf-8")
-                    if raw_digest(raw) != m["content_sha256"] or quote not in raw:
-                        raise ValueError("Message quote/hash mismatch")
+                elif m["capture_mode"] == "hash_only" and "message_text" in item:
+                    raw = text(item["message_text"], "message_text")
+                if raw is not None and (raw_digest(raw) != m["content_sha256"] or quote not in raw):
+                    raise ValueError("Message quote/hash mismatch")
+                entry = {"kind": k, "message_id": item["message_id"], "quote_sha256": raw_digest(quote)}
+                if raw is not None and m.get("source_channel") == "host_prompt":
                     verification.update(source_integrity="hash_verified", locator="locator_verified")
                     origin = "session_prompt"
-                    # For confirmed set/relationship semantics, require a literal structured assertion.
-                    if expected is not None and quote == canonical(expected):
+                    entry.update(proof=m["capture_mode"], quote_start=raw.index(quote), quote_length=len(quote))
+                    if self._supports_assertion(s, expected, quote):
                         verified.append(True)
                 else:
                     origin = "model_recounted"
@@ -222,7 +263,7 @@ class LedgerStore:
                 checked = source_locator(self.workspace, item["source_id"], item["version"], item["locator"])
                 verification.update(source_integrity="source_pinned", locator="locator_verified")
                 origin = "registered_source"
-                if expected is not None and item["locator"].get("quote") == canonical(expected):
+                if self._supports_assertion(s, expected, item["locator"].get("quote", "")):
                     verified.append(True)
                 refs_out.append(checked["source_id"]+"@"+checked["version"])
             elif k in ("model_inference", "model_recounted", "tool_result"):
@@ -231,20 +272,38 @@ class LedgerStore:
                 refs_out.append(digest(item))
             else:
                 raise ValueError("Unsupported evidence kind")
+            stored.append(entry)
             origins.append(origin)
             levels.append(verification)
         from .continuity_schema import trust_floor
         if not origins:
             origins = ["model_inference"]
-        # Evidence references are alternatives; select verified facts conservatively, retaining every origin.
         verification = trust_floor([{"verification": v} for v in levels]) if levels else _base_verification()
         return {"origin": origins[0], "origins": sorted(set(origins)), "provenance_refs": sorted(set(refs_out)),
-                "verification": verification, "evidence_refs": items}, bool(verified)
+                "verification": verification, "evidence_refs": stored}, bool(verified)
+
+    @staticmethod
+    def _supports_assertion(state, expected, quote):
+        if expected is None or not isinstance(quote, str):
+            return False
+        if quote == canonical(expected):
+            return True
+        # A reported numerical statement requires both a group anchor and the
+        # matching token. Its semantic correctness remains unassessed.
+        if expected.get("assert") != "fact":
+            return False
+        m = expected["measure"]
+        group = state["sets"][expected["set_id"]]
+        anchors = [group["label"], *group.get("aliases", [])]
+        if not any(a and a in quote for a in anchors):
+            return False
+        tokens = re.findall(r"(?<![\d.])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?![\d.])", quote)
+        return any(decimal_value(x) == decimal_value(m["value"]) for x in tokens)
 
     @staticmethod
     def _assertion(value, category):
         omitted = {"evidence_refs", "aliases", "cohort_ref", "origin", "origins", "provenance_refs", "verification",
-                   "set_id", "fact_id", "relation_id", "state", "status", "definition_status"}
+                   "set_id", "fact_id", "relation_id", "state", "status", "definition_status", "assertion_status"}
         if category == "fact":
             omitted.remove("set_id")
         return {"assert": category, **{k: v for k, v in value.items() if k not in omitted}}
@@ -258,13 +317,15 @@ class LedgerStore:
                     try:
                         if e["kind"] == "registered_source":
                             source_locator(self.workspace, e["source_id"], e["version"], e["locator"])
-                        elif e["kind"] == "session_message" and obj["verification"]["locator"] == "locator_verified":
+                        elif e["kind"] == "session_message" and e.get("proof"):
                             m = state["messages"][e["message_id"]]
-                            if m["capture_mode"] != "full":
+                            if m["capture_mode"] == "unavailable":
                                 raise ValueError("Message unavailable")
-                            raw = safe_path(self._directory(state["ledger_id"]), "messages/"+m["content_sha256"]+".txt").read_bytes().decode("utf-8")
-                            if raw_digest(raw) != m["content_sha256"] or e["quote"] not in raw:
-                                raise ValueError("Message integrity mismatch")
+                            if e["proof"] == "full":
+                                raw = safe_path(self._directory(state["ledger_id"]), "messages/"+m["content_sha256"]+".txt").read_bytes().decode("utf-8")
+                                part = raw[e["quote_start"]:e["quote_start"]+e["quote_length"]]
+                                if raw_digest(raw) != m["content_sha256"] or raw_digest(part) != e["quote_sha256"]:
+                                    raise ValueError("Message integrity mismatch")
                     except (OSError, ValueError, KeyError):
                         obj[status] = "disputed"
                         obj["verification"] = {**obj["verification"], "semantic": "disputed"}
@@ -279,7 +340,7 @@ class LedgerStore:
         rows = [{"id": x["set_id"], "label": x["label"], "definition_status": x["definition_status"],
                  **{k: x[k] for k in ("entity_grain", "identity_namespace", "universe_id", "membership_snapshot_id", "analysis_scope")}} for x in s["sets"].values()]
         facts = [{"id": f["fact_id"], "set_id": f["set_id"], "measure": f["measure"], "state": f["state"],
-                  "origins": f["origins"]} for f in s["facts"].values()]
+                  "assertion_status": f.get("assertion_status", "unverified"), "origins": f["origins"]} for f in s["facts"].values()]
         relations = [{k: v for k, v in r.items() if k not in ("evidence_refs", "verification", "provenance_refs")} for r in s["relations"].values()]
         # Encode untrusted display text as JSON with non-ASCII/markup escaped.
         summary = {"ledger_id": s["ledger_id"], "ledger_revision": s["ledger_revision"], "sets": rows, "facts": facts,
@@ -330,8 +391,12 @@ class LedgerStore:
                 self._index(self._all())
             return {"object": p, "state": state}
 
-    def capture(self, ledger_id, prompt, *, full=False):
+    def capture(self, ledger_id, prompt, *, full=False, source_channel="manual"):
         text(prompt, "prompt")
+        if source_channel not in ("manual", "host_prompt"):
+            raise ValueError("Unknown capture channel")
+        if full and self.config()["capture_mode"] != "full":
+            raise ValueError("Full prompt storage requires explicit workspace opt-in")
         if len(prompt.encode("utf-8")) > MAX_INPUT:
             raise ValueError("Message too large")
         def action(s, _):
@@ -345,7 +410,7 @@ class LedgerStore:
                     raise ValueError("Message storage integrity mismatch")
                 if not path.exists():
                     atomic_write_text(path, prompt)
-            return "message_captured", {"message_id": _id(), "content_sha256": h, "capture_mode": mode}
+            return "message_captured", {"message_id": _id(), "content_sha256": h, "capture_mode": mode, "source_channel": source_channel}
         return self._write(ledger_id, action, None)
 
     def add_set(self, ledger_id, value):
@@ -360,8 +425,9 @@ class LedgerStore:
         def action(s, v):
             if v["set_id"] not in s["sets"] or s["sets"][v["set_id"]]["definition_status"] == "superseded":
                 raise ValueError("Unknown or superseded set")
-            evidence, _ = self._evidence(s, v.get("evidence_refs", []), expected=self._assertion(v, "fact"))
-            return "fact_recorded", {**v, **evidence, "fact_id": _id(), "state": "active"}
+            evidence, verified = self._evidence(s, v.get("evidence_refs", []), expected=self._assertion(v, "fact"))
+            return "fact_recorded", {**v, **evidence, "fact_id": _id(), "state": "active",
+                                     "assertion_status": "reported" if verified else "unverified"}
         return self._write(ledger_id, action, value)
 
     def add_relation(self, ledger_id, value):
@@ -373,6 +439,22 @@ class LedgerStore:
             evidence, confirmed = self._evidence(s, v.get("evidence_refs", []), expected=self._assertion(v, "relation"))
             return "relation_asserted", {**v, **evidence, "relation_id": _id(), "status": "confirmed" if confirmed else "assumption"}
         return self._write(ledger_id, action, value)
+
+    def confirm_object(self, ledger_id, category, object_id, evidence_refs, reason):
+        text(reason, "reason")
+        collection, id_key, status_key, event_type = {
+            "set": ("sets", "set_id", "definition_status", "entity_set_confirmed"),
+            "fact": ("facts", "fact_id", "state", "fact_confirmed"),
+        }[category]
+        def action(s, _):
+            obj = s[collection].get(object_id)
+            if not obj or obj[status_key] in ("superseded", "disputed"):
+                raise ValueError("Unknown or inactive object")
+            evidence, verified = self._evidence(s, evidence_refs, expected=self._assertion(obj, category))
+            if not verified:
+                raise ValueError("Confirmation requires evidence matching the assertion")
+            return event_type, {id_key: object_id, "evidence": evidence, "reason": reason}
+        return self._write(ledger_id, action, None)
 
     def confirm_relation(self, ledger_id, relation_id, evidence_refs, reason):
         text(reason, "reason")
@@ -393,8 +475,12 @@ class LedgerStore:
             a, b = s[collection].get(old_id), s[collection].get(replacement_id)
             if not a or not b or old_id == replacement_id or a[status] == "superseded" or b[status] == "superseded":
                 raise ValueError("Invalid supersession")
-            if category == "fact" and fact_key(a) != fact_key(b):
-                raise ValueError("Replacement fact must have the same observation key")
+            if category == "fact" and (fact_key(a) != fact_key(b) or b.get("assertion_status") != "reported"):
+                raise ValueError("Replacement must have the same observation key and verified assertion evidence")
+            if category == "set" and b["definition_status"] != "confirmed":
+                raise ValueError("Replacement set definition must be confirmed")
+            if category == "relation" and b["status"] != "confirmed":
+                raise ValueError("Replacement relation must be confirmed")
             expected = {"assert": "supersede", "category": category, "old_id": old_id, "replacement_id": replacement_id}
             evidence, confirmed = self._evidence(s, evidence_refs, expected=expected)
             if not confirmed:
@@ -404,6 +490,21 @@ class LedgerStore:
             event = {"set": "entity_set_superseded", "fact": "fact_superseded", "relation": "relation_superseded"}[category]
             return event, {"old_id": old_id, "replacement_id": replacement_id, "evidence": evidence, "reason": reason}
         return self._write(ledger_id, action, None)
+
+    def remove_message_content(self, ledger_id, message_id):
+        with file_lock(self.lock):
+            events = self._events(ledger_id)
+            s = _replay(events)
+            if s["archived"]:
+                raise ValueError("Ledger is archived")
+            m = s["messages"].get(message_id)
+            if not m or m["capture_mode"] != "full":
+                raise ValueError("Message has no stored body")
+            h = m["content_sha256"]
+            mids = sorted(mid for mid, record in s["messages"].items() if record["content_sha256"] == h and record["capture_mode"] == "full")
+            self._append(ledger_id, events, "message_content_removed", {"message_ids": mids, "content_sha256": h})
+            safe_path(self._directory(ledger_id), "messages/"+h+".txt").unlink(missing_ok=True)
+            return self._project(events)
 
     def archive(self, ledger_id, reason):
         return self._write(ledger_id, lambda s, p: ("ledger_archived", {"reason": text(reason, "reason")}), None)

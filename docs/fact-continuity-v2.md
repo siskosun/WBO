@@ -21,3 +21,7 @@ Base: WBO 0.5.2, 0cf1828. Local, task-scoped evidence and verification, not an A
 P0: ledger, schema, intersection and difference evaluator, conditional results, CLI, guard, tests.
 P1: host-specific adapters and answer checks, cohort plugin schemas and pinned evidence bridge.
 Real-client behavior must be evaluated separately from deterministic tests. Track duplicate questions, false blocks, relation binding mistakes, conditional correctness, numeric errors and context overhead. Hooks are convenience guardrails, not a security boundary. Do not assert full client coverage from mock tests.
+
+## Evidence and privacy implementation
+
+Manual capture is never a verified host input. Enable full storage explicitly in the private workspace continuity config, or prove a hash-only capture by supplying the complete original input transiently together with a quote. Only a hash/locator receipt is persisted for a session quote. Removing a stored message body invalidates dependent current evidence. Model-recounted facts may support explicitly conditional calculations, never an unqualified answer. A registered universe is a confirmed set with the common universe_id and selection.kind: universe. All examples are synthetic.
