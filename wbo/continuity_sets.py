@@ -191,3 +191,40 @@ def derived_projection(state):
             target = expression({"op": "cardinality", "set": expr}, cardinality=True)
             output.append({"target_expression": target, **evaluate(state, target)})
     return output
+
+
+def check_answer(state, answer):
+    """Check explicit set aliases followed by nearby exact numeric tokens only."""
+    import re
+    if not isinstance(answer, str) or len(answer) > 200000:
+        return {"decision": "not_assessed", "code": "invalid_answer"}
+    sentences = re.split(r"(?<=[。！？.!?])\s+|\n+", answer)
+    claims = []
+    for sid, group in state["sets"].items():
+        if group["definition_status"] in ("superseded", "disputed"):
+            continue
+        aliases = [a for a in [group["label"], *group.get("aliases", [])] if isinstance(a, str) and len(a) >= 2]
+        allowed = set()
+        for fact in state["facts"].values():
+            if fact["state"] == "active" and fact["measure"]["type"] == "cardinality" and fact["measure"]["exactness"] == "exact":
+                allowed.add(str(decimal_value(fact["measure"]["value"]).normalize()))
+        for item in state.get("derived", []):
+            if item.get("decision") in ("answer", "conditional_answer") and sid in item.get("used_set_ids", []) and item.get("result", {}).get("exactness") == "exact":
+                allowed.add(str(decimal_value(item["result"]["value"]).normalize()))
+        for sentence in sentences:
+            alias = next((a for a in aliases if a.casefold() in sentence.casefold()), None)
+            if not alias:
+                continue
+            numbers = re.findall(r"(?<![\d.])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?![\d.])", sentence)
+            for token in numbers:
+                if re.search(r"\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}\b", sentence) and len(token) == 4 and token.startswith("20"):
+                    continue
+                if str(decimal_value(token).normalize()) not in allowed:
+                    claims.append({"set_id": sid, "alias": alias, "value": token, "sentence": sentence[:500]})
+    if claims:
+        return {"decision": "mismatch", "code": "unmatched_numeric_claim", "claims": claims}
+    anchored = any(any(isinstance(a,str) and len(a)>=2 and a.casefold() in sentence.casefold()
+                       for a in [g["label"], *g.get("aliases", [])])
+                   for sentence in sentences for g in state["sets"].values())
+    return {"decision": "passed" if anchored else "not_assessed",
+            "code": "anchored_values_checked" if anchored else "no_set_anchor"}

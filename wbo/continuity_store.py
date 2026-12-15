@@ -10,7 +10,7 @@ from .util import atomic_write_text, file_lock, safe_path, write_json
 from .validation_common import fields, ident, text, source_locator
 from .continuity_schema import (canonical, digest, raw_digest, decimal_value, validate_set,
                                 validate_fact, validate_relation, expression, refs, fact_key, require_list)
-from .continuity_sets import evaluate, derived_projection
+from .continuity_sets import evaluate, derived_projection, check_answer
 
 ZERO = "0" * 64
 ID = re.compile(r"[0-9a-f]{32}")
@@ -544,6 +544,36 @@ class LedgerStore:
             event = self._append(ledger_id, events, "guard_checked", payload)
             self._project(events)
             return {**result, "guard_id": guard_id, "ledger_id": ledger_id, "ledger_revision": event["event_sha256"]}
+
+    def answer_check(self, ledger_id, answer):
+        text(answer, "answer")
+        with file_lock(self.lock):
+            events = self._events(ledger_id)
+            state = self._project(events)
+            result = check_answer(state, answer)
+            self._append(ledger_id, events, "answer_checked", {
+                "ledger_revision": state["ledger_revision"], "answer_hash": raw_digest(answer),
+                "decision": result["decision"], "claim_codes": [x["code"] for x in result.get("claims", [])]})
+            self._project(events)
+            return result
+
+    def consume_question(self, ledger_id, question, *, client, session, task_key="default"):
+        key = self._binding(client, session, task_key)
+        with file_lock(self.lock):
+            active = self._index(self._all()).get(tuple(key))
+            if not active or active["archived"] or active["ledger_id"] != ledger_id:
+                raise ValueError("Wrong active ledger binding")
+            events = self._events(ledger_id)
+            state = _replay(events)
+            candidates = [g for g in state["guards"].values()
+                          if g.get("question_hash") == raw_digest(question)
+                          and g.get("decision") in ("clarify", "conditional_answer", "reconfirm")
+                          and g.get("issued_revision") == state["ledger_revision"]
+                          and g["guard_id"] not in state["consumed"]]
+            if len(candidates) != 1:
+                raise ValueError("Question does not match exactly one current unconsumed credential")
+            return self.consume(ledger_id, candidates[0]["guard_id"], question,
+                                client=client, session=session, task_key=task_key)
 
     def consume(self, ledger_id, guard_id, question, *, client, session, task_key="default", tool_name="AskUserQuestion"):
         key = self._binding(client, session, task_key)

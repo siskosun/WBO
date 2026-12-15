@@ -195,3 +195,21 @@ def test_cli(tmp_path,capsys):
     lid=json.loads(capsys.readouterr().out)["result"]["ledger_id"]
     assert main(["continuity","show","--ledger-id",lid,"-w",str(ws)])==0
     assert json.loads(capsys.readouterr().out)["ok"]
+
+
+def test_answer_check_is_narrow_and_deterministic(ledger):
+    store,lid=ledger
+    a,b,i,fa,fb,fi,r,req=example(store,lid)
+    store.add_relation(lid,r)
+    assert store.answer_check(lid,"Group A contains 144 accounts.")["decision"]=="passed"
+    assert store.answer_check(lid,"Group A contains 145 accounts.")["decision"]=="mismatch"
+    assert store.answer_check(lid,"The total is 145 accounts.")["decision"]=="not_assessed"
+
+def test_consume_question_by_text(ledger):
+    store,lid=ledger
+    a,b,i,fa,fb,fi,r,req=example(store,lid)
+    store.add_relation(lid,r)
+    g=store.guard(lid,req)
+    store.consume_question(lid,g["clarification_question"],client="test",session="session")
+    with pytest.raises(ValueError):
+        store.consume_question(lid,g["clarification_question"],client="test",session="session")

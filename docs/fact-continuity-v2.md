@@ -30,3 +30,8 @@ Manual capture is never a verified host input. Enable full storage explicitly in
 ## Cohort plugin contract
 
 The optional `exports.cohorts_dir` is included in the immutable plugin tree hash and version lock. Each YAML file contains only `schema_version: 1` and a `cohorts` list. Cohorts define labels, aliases, entity grain, required scope fields, allowed measure types and a human-readable definition. Runtime identity namespaces, universe IDs, snapshot IDs and relation assertions are never supplied by a plugin. Unknown fields (including hooks, scripts, validators and executable expressions) are rejected.
+
+
+## Chat answer checking
+
+`answer-check` checks only numeric tokens in sentences anchored to an explicit registered set label or alias against active exact cardinality facts and current exact derived results. It does not parse general natural language, infer units or establish semantic entailment. Unanchored numbers return `not_assessed`; mismatches can trigger a Stop correction. Client replay tests are required before treating the hook as effective.

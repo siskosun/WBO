@@ -27,6 +27,8 @@ def add_parser(commands):
     for name in ("set-add", "fact-add", "relation-add", "set-confirm", "fact-confirm", "relation-confirm", "supersede", "remove-message"):
         command(name, needs_input=True)
     p = command("guard", needs_input=True)
+    command("answer-check", needs_input=True)
+    command("consume-question", needs_input=True)
     p.add_argument("--reconfirm", action="store_true")
     p.add_argument("--reason")
     p = command("archive")
@@ -75,6 +77,12 @@ def run(workspace, args):
             value = store.archive(ledger_id, args.reason)
         elif cmd == "guard":
             value = store.guard(ledger_id, request, reconfirm=args.reconfirm, reason=args.reason)
+        elif cmd == "answer-check":
+            fields(request, required=("text",), label="answer check")
+            value = store.answer_check(ledger_id, request["text"])
+        elif cmd == "consume-question":
+            fields(request, required=("question",), label="question credential")
+            value = store.consume_question(ledger_id, request["question"], client=args.client, session=args.session_id, task_key=args.task_key)
         else:
             raise ValueError("Unknown continuity command")
     revision = value.get("ledger_revision", value.get("state", {}).get("ledger_revision"))
