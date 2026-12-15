@@ -47,3 +47,8 @@ The optional command-hook adapter is `templates/hooks/claude_continuity.py`; mer
 A `table_cardinality` evidence reference must name a registered immutable `source_id` and `version`, the identity column, and filters exactly equal to the EntitySet selection. WBO reopens the registered table through the existing tabular loader, rejects missing identities, computes `count_distinct`, and records the exact source version, table view, filter set and count. This proves the reproducible table calculation and source pin, not the semantic correctness of the cohort definition or the source's completeness. Revalidation recomputes the lineage and disputes the fact if the registered evidence no longer verifies.
 
 Answer-check receipts are stored in a separate audit sidecar keyed to the ledger revision. They do not advance the fact ledger revision, so a display check cannot invalidate an outstanding question credential.
+
+
+## Explicit dispute resolution
+
+`fact-resolve` and `relation-resolve` require a selected object, all conflicting IDs, a reason, and new evidence matching the selected assertion. Resolution never uses newest-wins. The original events remain in the ledger; the selected object becomes current and the alternatives are superseded in the rebuilt projection.

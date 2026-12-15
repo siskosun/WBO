@@ -24,7 +24,7 @@ def add_parser(commands):
         command(name)
     p = command("capture", needs_input=True)
     p.add_argument("--full", action="store_true")
-    for name in ("set-add", "fact-add", "relation-add", "set-confirm", "fact-confirm", "relation-confirm", "supersede", "remove-message"):
+    for name in ("set-add", "fact-add", "relation-add", "set-confirm", "fact-confirm", "relation-confirm", "fact-resolve", "relation-resolve", "supersede", "remove-message"):
         command(name, needs_input=True)
     p = command("guard", needs_input=True)
     command("answer-check", needs_input=True)
@@ -70,6 +70,12 @@ def run(workspace, args):
         elif cmd == "relation-confirm":
             fields(request, required=("relation_id", "evidence_refs", "reason"), label="confirmation")
             value = store.confirm_relation(ledger_id, **request)
+        elif cmd == "fact-resolve":
+            fields(request, required=("selected_id","other_ids","evidence_refs","reason"), label="fact dispute resolution")
+            value = store.resolve_fact_dispute(ledger_id, **request)
+        elif cmd == "relation-resolve":
+            fields(request, required=("selected_id","other_ids","evidence_refs","reason"), label="relation dispute resolution")
+            value = store.resolve_relation_dispute(ledger_id, **request)
         elif cmd == "supersede":
             fields(request, required=("category", "old_id", "replacement_id", "evidence_refs", "reason"), label="supersession")
             value = store.supersede(ledger_id, **request)

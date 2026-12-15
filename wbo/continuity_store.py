@@ -85,6 +85,10 @@ def _replay(events):
             s["facts"][p["selected_id"]].update(p["evidence"], state="active")
         elif k == "relation_disputed":
             s["relations"][p["relation_id"]]["status"] = "disputed"
+        elif k == "relation_dispute_resolved":
+            for rid in p["other_ids"]:
+                s["relations"][rid]["status"] = "superseded"
+            s["relations"][p["selected_id"]].update(p["evidence"], status="confirmed")
         elif k == "guard_checked":
             s["guards"][p["guard_id"]] = {**p, "issued_revision": e["event_sha256"]}
         elif k == "credential_consumed":
@@ -520,6 +524,40 @@ class LedgerStore:
             self._append(ledger_id, events, "message_content_removed", {"message_ids": mids, "content_sha256": h})
             safe_path(self._directory(ledger_id), "messages/"+h+".txt").unlink(missing_ok=True)
             return self._project(events)
+
+    def resolve_fact_dispute(self, ledger_id, selected_id, other_ids, evidence_refs, reason):
+        text(reason, "reason")
+        if not isinstance(other_ids, list) or not other_ids or selected_id in other_ids:
+            raise ValueError("Resolution requires other conflicting fact IDs")
+        def action(s, _):
+            selected = s["facts"].get(selected_id)
+            others = [s["facts"].get(x) for x in other_ids]
+            if not selected or not all(others) or any(fact_key(x) != fact_key(selected) for x in others):
+                raise ValueError("All facts must share the same observation key")
+            evidence, verified = self._evidence(s, evidence_refs, expected=self._assertion(selected, "fact"))
+            if not verified:
+                raise ValueError("Resolution requires new evidence matching the selected fact")
+            if not set(evidence["provenance_refs"]) - set(selected["provenance_refs"]):
+                raise ValueError("Resolution requires new provenance")
+            return "fact_dispute_resolved", {"selected_id":selected_id,"other_ids":other_ids,"evidence":evidence,"reason":reason}
+        return self._write(ledger_id, action, None)
+
+    def resolve_relation_dispute(self, ledger_id, selected_id, other_ids, evidence_refs, reason):
+        text(reason, "reason")
+        if not isinstance(other_ids, list) or not other_ids or selected_id in other_ids:
+            raise ValueError("Resolution requires other conflicting relation IDs")
+        def action(s, _):
+            selected = s["relations"].get(selected_id)
+            others = [s["relations"].get(x) for x in other_ids]
+            if not selected or not all(others):
+                raise ValueError("Unknown relation")
+            evidence, verified = self._evidence(s, evidence_refs, expected=self._assertion(selected, "relation"))
+            if not verified:
+                raise ValueError("Resolution requires new evidence matching the selected relation")
+            if not set(evidence["provenance_refs"]) - set(selected["provenance_refs"]):
+                raise ValueError("Resolution requires new provenance")
+            return "relation_dispute_resolved", {"selected_id":selected_id,"other_ids":other_ids,"evidence":evidence,"reason":reason}
+        return self._write(ledger_id, action, None)
 
     def archive(self, ledger_id, reason):
         return self._write(ledger_id, lambda s, p: ("ledger_archived", {"reason": text(reason, "reason")}), None)

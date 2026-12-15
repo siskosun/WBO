@@ -257,3 +257,19 @@ def test_hook_registration_json_and_script_parse():
     settings=json.loads((root/"templates/hooks/claude-continuity-settings.example.json").read_text(encoding="utf-8"))
     assert {"SessionStart","UserPromptSubmit","PreToolUse","PostToolUse","MessageDisplay","Stop"} <= set(settings["hooks"])
     ast.parse((root/"templates/hooks/claude_continuity.py").read_text(encoding="utf-8"))
+
+
+def test_fact_dispute_resolution_requires_new_matching_evidence(ledger):
+    store,lid=ledger
+    a,fa=group(store,lid,"A",100)
+    fact={"set_id":a,"measure":{"type":"cardinality","value":"101","unit":"account","exactness":"exact"}}
+    fb=store.add_fact(lid,{**fact,"evidence_refs":evidence(store,lid,store._assertion(fact,"fact"))})["object"]["fact_id"]
+    assert store.show(lid)["facts"][fa]["state"]=="disputed"
+    selected=store.show(lid)["facts"][fa]
+    with pytest.raises(ValueError):
+        store.resolve_fact_dispute(lid,fa,[fb],[],"no evidence")
+    ev=evidence(store,lid,store._assertion(selected,"fact"))
+    store.resolve_fact_dispute(lid,fa,[fb],ev,"explicit source correction")
+    state=store.show(lid)
+    assert state["facts"][fa]["state"]=="active"
+    assert state["facts"][fb]["state"]=="superseded"
