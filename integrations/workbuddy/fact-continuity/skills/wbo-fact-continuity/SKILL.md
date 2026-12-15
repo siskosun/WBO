@@ -14,7 +14,7 @@ Use the active WBO task ledger injected by the WorkBuddy Hook. Treat the ledger 
 
 3. Register user-provided EntitySets, facts, and candidate relations using the JSON contracts in templates/continuity/agent-guide.md. Reuse existing IDs. Never fill missing identity namespace, universe, membership snapshot, period, or filter scope with guesses.
 4. Before asking about a cohort count, express the target set operation and run wbo continuity guard. If it returns answer, answer directly. If it returns conditional_answer, state the exact conditions and preserve conditional_on, unverified_fact_ids, and unconfirmed_set_ids. If it returns clarify, ask only the generated clarification.
-5. For a structured AskUserQuestion, use exactly the generated clarification text. The optional WorkBuddy PreToolUse adapter consumes the current one-time credential and denies stale, altered, or unguarded questions that anchor to known sets/counts.
+5. For a structured AskUserQuestion, use exactly the generated clarification text. The WorkBuddy plugin-level PreToolUse Hook consumes the current one-time credential and denies stale, altered, or unguarded questions that anchor to known sets/counts.
 6. Do not turn a hash-matched user quote into a confirmed semantic fact. Hash-only capture proves provenance, not the meaning of the extracted statement.
 7. Formal reports still require registered, pinned sources and WBO's existing numeric/report delivery gates. Chat-only user_stated values and conditional calculations do not bypass --require-pinned.
 
