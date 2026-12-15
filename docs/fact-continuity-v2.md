@@ -54,3 +54,5 @@ Answer-check receipts are stored in a separate audit sidecar keyed to the ledger
 `fact-resolve` and `relation-resolve` require a selected object, all conflicting IDs, a reason, and new evidence matching the selected assertion. Resolution never uses newest-wins. The original events remain in the ledger; the selected object becomes current and the alternatives are superseded in the rebuilt projection.
 
 The answer checker requires an explicit conditional marker in a sentence that states a value available only through an assumption (for example, “if”, “assuming”, “如果” or “假设”). It remains an anchor-and-number consistency check, not a full semantic verifier.
+
+Question Guard cross-checks explicit numeric tokens against registered cardinality facts as well as set aliases. If the prompt mentions a known count whose EntitySet is absent from the target expression and its resolved dependencies, the Guard returns target_mapping_required or ambiguous_mapping instead of treating the prompt as a new missing-data request. This remains a narrow token-to-count check, not natural-language parsing.

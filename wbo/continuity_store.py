@@ -586,8 +586,18 @@ class LedgerStore:
             for sid, obj in s["sets"].items():
                 if any(x and x in question for x in [obj["label"], *obj.get("aliases", [])]):
                     mentioned.add(sid)
-            if mentioned - involved:
-                result = {"decision": "target_mapping_required", "candidate_set_ids": sorted(mentioned), "code": "unmapped_alias"}
+            numeric_candidates = set()
+            for fact in s["facts"].values():
+                if fact["state"] not in ("active", "disputed") or fact["measure"]["type"] != "cardinality":
+                    continue
+                value = str(decimal_value(fact["measure"]["value"]).normalize())
+                if re.search(r"(?<![\\d.])"+re.escape(value)+r"(?![\\d.])", question):
+                    numeric_candidates.add(fact["set_id"])
+            unmapped = (mentioned | numeric_candidates) - involved
+            if len(unmapped) > 1:
+                result = {"decision": "ambiguous_mapping", "candidate_set_ids": sorted(unmapped), "code": "multiple_unmapped_numeric_or_alias_anchors"}
+            elif unmapped:
+                result = {"decision": "target_mapping_required", "candidate_set_ids": sorted(unmapped), "code": "unmapped_numeric_or_alias_anchor"}
             if reconfirm:
                 if not reason or result["decision"] not in ("answer", "conditional_answer", "clarify"):
                     raise ValueError("Reconfirmation requires a reason and a valid target")

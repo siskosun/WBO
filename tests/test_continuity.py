@@ -340,3 +340,12 @@ def test_claude_hook_session_question_display_and_stop(tmp_path, monkeypatch, ca
     stopped=invoke({"hook_event_name":"Stop","session_id":session,"cwd":str(ws),
         "stop_hook_active":False,"last_assistant_message":"Cohort A has 145 accounts."})
     assert stopped["decision"]=="block"
+
+
+def test_guard_detects_numeric_anchors_omitted_from_target(ledger):
+    store,lid=ledger
+    a,b,i,fa,fb,fi,r,req=example(store,lid)
+    req["question_text"]="Is the 18-person group the intersection of the 52 and 144 groups?"
+    result=store.guard(lid,req)
+    assert result["decision"]=="target_mapping_required"
+    assert result["candidate_set_ids"]==[i]
