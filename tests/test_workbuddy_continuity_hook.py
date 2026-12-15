@@ -197,3 +197,16 @@ def test_cli_hook_entrypoint_reads_stdin_and_uses_workbuddy_client(tmp_path):
     output = json.loads(completed.stdout)
     assert output["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
     assert store.active("workbuddy", "wb-session-cli")
+
+
+
+def test_pre_tool_use_does_not_block_when_session_has_no_active_ledger(tmp_path):
+    workspace, store = _workspace(tmp_path)
+    output = handle_payload({
+        "hook_event_name": "PreToolUse",
+        "session_id": "wb-session-no-ledger",
+        "cwd": str(workspace),
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"questions": [{"question": "How many users?", "options": [{"label": "10"}, {"label": "20"}]}]},
+    })
+    assert output == {"continue": True}
