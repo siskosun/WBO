@@ -56,7 +56,7 @@ The plugin-level Hook intentionally registers only `UserPromptSubmit`, the event
 The optional settings add:
 
 - `PreToolUse` for `AskUserQuestion`: allow an unanchored question, but deny a question that mentions a registered set label or cardinality unless it exactly consumes a current, unexpired WBO Question Guard credential.
-- `PostToolUse` for `AskUserQuestion`: when `confirm_tool_answers` is explicitly enabled, accept an affirmative answer only if the hook supplies a correlation ID and an answer matching one of the displayed options. The adapter uses `tool_use_id` when present, otherwise derives a question-scoped ID from WorkBuddy's optional per-turn `generation_id`. It reads answers from `tool_response.answers` or `tool_input.answers`. This remains off by default.
+- `PostToolUse` for `AskUserQuestion`: when `confirm_tool_answers` is explicitly enabled, accept an affirmative answer only if the hook supplies a correlation ID and an answer matching one of the displayed options. The adapter uses `tool_use_id` when present, otherwise retrieves the correlation ID stored in the unique consumed Question Guard credential for that exact question. It reads answers from `tool_response.answers` or `tool_input.answers`. This remains off by default.
 
 The guard does not intercept ordinary natural-language questions typed directly by the model. It is not an operating-system security boundary.
 
