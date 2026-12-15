@@ -64,3 +64,12 @@ Automatic relation confirmation from PostToolUse is off by default. Set confirm_
 ## Natural-language task entry and credential integrity
 
 UserPromptSubmit injects the current ledger brief and message receipt. Matched prose proves provenance, not semantics; literal structured assertions or pinned deterministic counts can promote a fact. Complete, aligned but provisional definitions support conditional calculations with unconfirmed sets listed; unknown or incompatible metadata still blocks. Credentials bind to revalidated evidence and ledger revision. The example uses onFailure:block for PreToolUse (Claude Code 2.1.295+). See [agent guide](../templates/continuity/agent-guide.md) for usage and real-client acceptance.
+
+
+## WorkBuddy Desktop adapter
+
+The WorkBuddy marketplace package lives under §integrations/workbuddy/fact-continuity§ and is registered by the repository-root §.codebuddy-plugin/marketplace.json§. It declares one plugin-level §UserPromptSubmit§ Hook, using WorkBuddy's documented §CODEBUDDY_PLUGIN_ROOT§ substitution to launch a small Node wrapper. The wrapper invokes §wbo continuity hook workbuddy§ and emits §{"continue":true}§ on missing CLI, timeout or invalid output so an optional integration failure does not block ordinary prompts.
+
+The WBO CLI adapter resolves the workspace from §WBO_WORKSPACE§ or the Hook payload's §cwd§, binds the ledger to client §workbuddy§ and §session_id§, extracts only the last recognized §<user_query>§ wrapper from a joined prompt, records a hash-only receipt by default, and injects the current brief as JSON task data. It does not treat quoted ledger content as instructions.
+
+The plugin package intentionally registers only §UserPromptSubmit§, the event exercised by the public WorkBuddy Desktop plugin example. Optional user-level settings add §SessionStart§, §PreToolUse§ for §AskUserQuestion§, and §PostToolUse§ confirmation. PostToolUse promotion is opt-in and requires a usable §tool_use_id§. WorkBuddy's documented Stop payload does not contain §last_assistant_message§, so this adapter does not claim final-answer numeric validation. Write-through brief snapshots make PreCompact unnecessary. Ordinary natural-language questions can still bypass structured AskUserQuestion interception.

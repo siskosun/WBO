@@ -127,7 +127,7 @@ The optional task-local continuity ledger retains EntitySets, exact facts and ev
     wbo continuity answer-check answer.json --ledger-id "<ledger-id>" -w "<workspace>"
     wbo continuity show --ledger-id "<ledger-id>" -w "<workspace>"
 
-The optional Claude Code adapter is documented in [Fact continuity v2](docs/fact-continuity-v2.md). Review and merge the example settings into client settings; opt in via .wbo/continuity/config.json. The adapter is best-effort and is not an OS security boundary. MessageDisplay changes display only; Stop can request a retry, but cannot rewrite the transcript. Use the returned ledger_id in each command. See the [agent guide and real-client acceptance checklist](templates/continuity/agent-guide.md) before production use.
+The optional Claude Code adapter is documented in [Fact continuity v2](docs/fact-continuity-v2.md). WorkBuddy Desktop can install the [WBO Fact Continuity plugin](integrations/workbuddy/fact-continuity/README.md) from its plugin marketplace; its plugin-level Hook injects the task ledger on UserPromptSubmit, while structured-question interception is an optional user-level Hook. Both adapters reuse the same WBO ledger and deterministic guard. Hook integrations are best-effort, not OS security boundaries. Use the returned ledger_id in each command. See the [agent guide and real-client acceptance checklist](templates/continuity/agent-guide.md) before production use.
 
 ## Workspace layout
 
