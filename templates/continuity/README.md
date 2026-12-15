@@ -1,6 +1,6 @@
 # WBO 事实连续性与提问防错使用说明
 
-能力：Fact Continuity · WBO 内置可选功能 · 不需要单独安装插件
+能力：Fact Continuity · WBO 内置账本与确定性计算；WorkBuddy、Claude Code 提供可选客户端 Hook 集成
 
 事实连续性账本用于在多轮任务中保留用户已经提供的群体定义、数字事实和集合关系。WBO 保存事实、检查口径并执行确定性计算；Agent 理解业务语义、登记相关信息，再按计算结果回答。
 
@@ -30,7 +30,7 @@
 
 ### 更新 WBO
 
-事实连续性已经合并到 WBO main。不需要创建独立插件，也不需要安装数据库或后台服务。
+事实连续性账本和确定性计算由 WBO CLI 内置，不需要单独部署数据库或后台服务。WorkBuddy 的客户端自动接入需要安装下文所述的可选插件；这只是复用 WBO 能力的适配器，不会创建第二套账本。
 
 当前包版本号仍为 0.5.2，因此只看 wbo --version 不能确认是否包含这项功能。更新后运行：
 
@@ -47,15 +47,46 @@ WBO 初始化工作区后，会把本说明和 agent-guide.md 放在：
 - templates/continuity/README.md：面向使用者的完整说明。
 - templates/continuity/agent-guide.md：Agent 操作规则、JSON 结构和验收步骤。
 
-在非 Claude Code 客户端中，让 Agent 先读取 agent-guide.md，并在任务开始时创建或恢复账本。当前没有通用的跨客户端 Hook；其他客户端是否自动读取账本，取决于 Agent 是否遵守工作区指南并调用 CLI。
+在没有安装对应客户端 Hook 的环境中，让 Agent 先读取 agent-guide.md，并在任务开始时创建或恢复账本。除 WorkBuddy 和 Claude Code 适配器外，其他客户端没有通用的跨客户端 Hook；是否自动读取账本，取决于 Agent 是否遵守工作区指南并调用 CLI。
 
 ### WorkBuddy Desktop 插件 Hook
 
-WBO 提供 WorkBuddy 插件市场适配器。插件级 `UserPromptSubmit` 会自动恢复当前会话账本、提取当前用户问题、写入消息回执并注入 brief；`PreToolUse` 会拦截没有当前 Question Guard 凭证的结构化集合提问。安装说明和限制见 [WorkBuddy Hook 接入说明](workbuddy.md)。
+WBO 提供 WorkBuddy Desktop 插件市场适配器。账本、事实校验和集合计算仍由 WBO CLI 完成；插件负责在 WorkBuddy 会话中恢复账本、注入摘要，并拦截特定结构化提问。
 
-适配器调用 `wbo continuity hook workbuddy`。WorkBuddy 进程必须能启动 Node.js、找到 WBO CLI，并继承 `WBO_WORKSPACE`；如果项目工作目录本身就是 WBO 工作区，可以不设置该变量。若 WBO 不在 PATH 中，可设置 `WBO_EXECUTABLE`。
+插件级 `hooks/hooks.json` 注册三个事件：
 
-当前不注册 Stop 数字校验：WorkBuddy 官方 Stop 输入示例没有提供最终回复文本。账本在每次写入后都会原子更新 brief，不依赖 PreCompact。`PostToolUse` 自动确认默认关闭；在真实客户端确认答案字段来源之前，不要启用。
+- `UserPromptSubmit`：根据 WorkBuddy 的 `session_id` 创建或恢复任务账本，提取当前用户问题，默认只写入哈希回执，并注入账本 ID 和 brief。
+- `PreToolUse`：只精确匹配 `AskUserQuestion`。问题命中已登记集合名称、规范化名称或已知人数时，必须消费当前有效的 Question Guard 一次性凭证；否则拒绝该工具调用，让 Agent 继续修正。
+- `PostToolUse`：只有 `confirm_tool_answers: true` 时才尝试确认关系。适配器只读取 `tool_response.answers`，不读取可能由模型提供的 `tool_input.answers`。由于公开 Hook 文档没有明确规定答案字段，真实客户端验证前必须保持关闭。
+
+#### 安装步骤
+
+1. 更新 WBO，并确认 `wbo continuity --help` 可用。包版本号可能没有变化，不能只用 `wbo --version` 判断功能是否已更新。
+2. 初始化或选择 WBO 工作区，并在工作区创建 `.wbo/continuity/config.json`：
+
+       {
+         "enabled": true,
+         "capture_mode": "hash_only",
+         "display_guard": false,
+         "confirm_tool_answers": false
+       }
+
+3. 确保 WorkBuddy 进程能启动 Node.js，并能找到 WBO CLI。Windows 还必须安装 Git for Windows，因为 WorkBuddy 通过 Git Bash 执行命令型 Hook。
+4. 将 `WBO_WORKSPACE` 设置为工作区绝对路径，并确保 WorkBuddy 进程继承该变量。如果 WorkBuddy 项目的当前工作目录本身就是 WBO 工作区，可以省略。若 WBO 不在 PATH 中，设置 `WBO_EXECUTABLE` 为可执行文件绝对路径；Windows 指向虚拟环境中的 `Scripts\wbo.exe`，不要指向 `.cmd` 或 `.bat` 包装脚本。
+5. 在 WorkBuddy 的「专家 · 技能 · 连接器 → 技能 → 插件市场」添加 `siskosun/WBO`，安装并启用 **WBO Fact Continuity**。
+6. 完全退出并重新启动 WorkBuddy，使插件和环境变量生效。
+7. 在 WorkBuddy 中运行 `/plugin validate`，或在 CLI 中运行 `codebuddy plugin validate`，检查插件清单、Skill 和 Hook 配置。
+
+#### 数据处理与边界
+
+- 适配器只提取拼接 prompt 中最后一个可识别的 `<user_query>`。包装缺失、嵌套异常或存在无法解释的尾部文本时，会放弃本轮消息捕获，不回退到旧问题。
+- 默认 `capture_mode: hash_only`，不在账本中保存用户问题原文。改为 `full` 会把原文写入私有工作区，只有明确接受隐私影响后才启用。
+- `PreToolUse` 只覆盖 `AskUserQuestion`。普通自然语言提问和 `AskUserForStructuredInput` 目前不在拦截范围内，不能把它视为完整的提问安全边界。
+- Hook 或 WBO CLI 无法启动、超时或返回无效结果时，Node 包装器会输出 `{"continue":true}`，让 WorkBuddy 继续运行。此时账本注入和提问拦截也不会生效。
+- 当前不注册 WorkBuddy Stop 数字校验：公开 Stop 输入示例没有最终回复文本。当前也没有 MessageDisplay 适配；账本通过写入时更新 brief，不依赖 PreCompact。
+- 不要在真实 WorkBuddy 客户端确认 `tool_response.answers` 的来源、答案与问题关联及选项匹配之前，启用 `confirm_tool_answers`。
+
+详细安装、排错和客户端验收见 [WorkBuddy Hook 接入说明](workbuddy.md) 与 [插件 README](../../integrations/workbuddy/fact-continuity/README.md)。
 
 ### Claude Code 可选 Hook
 
@@ -204,13 +235,13 @@ Agent 通常会把 CLI 所需的 JSON 请求文件放在工作区 .wbo/continuit
 
 ## 6. 安全、隐私与使用限制
 
-- 默认 capture_mode: hash_only，不在账本中保存完整用户消息。设置为 full 后，原文会写入 .wbo/continuity/<ledger_id>/messages/，只有明确接受该隐私影响后才启用。
-- display_guard 默认关闭。开启后，MessageDisplay 可以替换屏幕显示内容，但不能修改对话记录，也不能改变模型已经看到的原文。
-- confirm_tool_answers 默认关闭。开启前必须在真实 Claude Code 客户端确认 PostToolUse 返回的答案确实来自对应问题和选项。
-- PreToolUse 只检查 Claude Code 的 AskUserQuestion 工具调用。模型改用普通文本直接向用户提问时，Hook 不能在输出前拦截；Agent 指南会要求模型先查账本，但这仍不是强制安全边界。
-- Stop 可以要求模型继续修正数字，但答案检查只覆盖明确关联到已登记集合的有限句式和数字，不是通用自然语言理解或完整的报告校验器。
-- Hook 与模型使用同一操作系统账号。模型仍可能通过其他工具直接修改账本；哈希链用于发现意外损坏，不抵抗同权限主体恶意重写。
-- Hook 发生故障时，AskUserQuestion 的 PreToolUse 配置会按 onFailure: block 阻断匹配调用；MessageDisplay 和 Stop 不具备同等的故障阻断保证。脚本路径或 Python 环境错误可能导致提问被拒绝，应先检查 /hooks 和 /status。
+- 默认 `capture_mode: hash_only`，不在账本中保存完整用户消息。设置为 `full` 后，原文会写入 `.wbo/continuity/<ledger_id>/messages/`，只有明确接受该隐私影响后才启用。
+- `display_guard` 是 Claude Code 的显示层能力，默认关闭；它可以替换屏幕显示内容，但不能修改对话记录，也不能改变模型已经看到的原文。WorkBuddy 当前没有对应的 MessageDisplay 适配。
+- `confirm_tool_answers` 默认关闭。Claude Code 和 WorkBuddy 都必须先在真实客户端确认 PostToolUse 答案确实来自对应问题和选项，才能考虑启用；WorkBuddy 适配器只读取 `tool_response.answers`。
+- WorkBuddy 的 `PreToolUse` 只检查精确匹配的 `AskUserQuestion`。普通自然语言提问和 `AskUserForStructuredInput` 不在当前覆盖范围内。Claude Code 的提问检查也只覆盖其结构化提问工具；模型改用普通文本直接向用户提问时，Hook 不能在输出前拦截。
+- WorkBuddy 不注册 Stop 数字校验：公开 Stop 输入示例没有最终回复文本。Claude Code 的 Stop 检查也只覆盖明确关联到已登记集合的有限句式和数字，不是通用自然语言理解或完整的报告校验器。
+- WorkBuddy Hook 故障时采用 fail-open：无法启动 WBO、超时或输出无效时，普通会话继续，但账本注入和提问拦截失效。Claude Code 示例中的 `PreToolUse onFailure: block` 则会在该 Hook 失败时阻断匹配的提问调用；两种客户端的故障策略不同。
+- Hook 与模型使用同一操作系统账号。模型仍可能通过其他工具直接修改账本；哈希链用于发现意外损坏，不抵抗同权限主体恶意重写。Hook 不是操作系统级安全边界。
 
 ## 7. 如何验证实际效果
 
@@ -225,4 +256,15 @@ Agent 通常会把 CLI 所需的 JSON 请求文件放在工作区 .wbo/continuit
 - 数字陈述错误次数；
 - Hook 额外耗时和上下文开销。
 
-GitHub CI 通过只能证明确定性代码测试和安装包检查通过，不能证明模型实际行为改善。Claude Code 的真实客户端验收还需要检查 Hook 是否加载、问题是否正确拦截、有效凭证是否一次性消费，以及是否出现误拦。未完成真实回放前，不应把重复提问率下降或误拦率描述为已验证结果。
+GitHub CI 通过只能证明确定性代码测试、跨平台构建和插件包检查通过，不能证明模型实际行为改善，也不能证明 WorkBuddy 已在目标客户端版本中加载插件。
+
+WorkBuddy 真实客户端验收至少检查：
+
+1. 插件市场能成功安装和启用插件，`/plugin validate` 或 `codebuddy plugin validate` 通过。
+2. `UserPromptSubmit` 能恢复正确的 WorkBuddy 会话账本，并注入当前账本 ID 和 brief；hash-only 模式不暴露原文。
+3. 未持有凭证的已知集合 `AskUserQuestion` 会被拒绝；使用当前 Guard 生成的完全相同问题后，只能消费一次凭证。
+4. 无关的普通结构化问题不会被拦截；自然语言提问和 `AskUserForStructuredInput` 仍属于已知覆盖缺口。
+5. WBO 不可用或 Hook 返回异常时，WorkBuddy 能继续运行，同时明确记录账本注入和提问拦截没有生效。
+6. `PostToolUse` 答案来源和调用关联尚未核实前，保持 `confirm_tool_answers: false`。
+
+Claude Code 真实客户端验收还需要检查 Hook 是否加载、问题是否正确拦截、有效凭证是否一次性消费，以及是否出现误拦。未完成相应客户端回放前，不应把重复提问率下降或误拦率描述为已验证结果。
