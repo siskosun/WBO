@@ -88,7 +88,11 @@ def _replay(events):
         elif k == "relation_dispute_resolved":
             for rid in p["other_ids"]:
                 s["relations"][rid]["status"] = "superseded"
-            s["relations"][p["selected_id"]].update(p["evidence"], status="confirmed")
+            obj = s["relations"][p["selected_id"]]
+            origins = sorted(set(obj["origins"]) | set(p["evidence"]["origins"]))
+            lineage = sorted(set(obj["provenance_refs"]) | set(p["evidence"]["provenance_refs"]))
+            obj.update(p["evidence"])
+            obj.update(origins=origins, provenance_refs=lineage, status="confirmed")
         elif k == "guard_checked":
             s["guards"][p["guard_id"]] = {**p, "issued_revision": e["event_sha256"]}
         elif k == "credential_consumed":

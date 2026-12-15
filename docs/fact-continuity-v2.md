@@ -52,3 +52,5 @@ Answer-check receipts are stored in a separate audit sidecar keyed to the ledger
 ## Explicit dispute resolution
 
 `fact-resolve` and `relation-resolve` require a selected object, all conflicting IDs, a reason, and new evidence matching the selected assertion. Resolution never uses newest-wins. The original events remain in the ledger; the selected object becomes current and the alternatives are superseded in the rebuilt projection.
+
+The answer checker requires an explicit conditional marker in a sentence that states a value available only through an assumption (for example, “if”, “assuming”, “如果” or “假设”). It remains an anchor-and-number consistency check, not a full semantic verifier.

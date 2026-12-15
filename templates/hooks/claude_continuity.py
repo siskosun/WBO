@@ -8,6 +8,7 @@ def emit(value):
     sys.stdout.write(json.dumps(value, ensure_ascii=False) + "\n")
 
 def main():
+    payload = {}
     try:
         payload=json.load(sys.stdin)
         if not isinstance(payload,dict): return 0
@@ -36,7 +37,8 @@ def main():
             if not isinstance(questions,list) or not questions: raise ValueError("AskUserQuestion has no questions")
             state=store.show(ledger)
             aliases=[a for s in state["sets"].values() for a in [s["label"],*s.get("aliases",[])] if isinstance(a,str) and len(a)>1]
-            anchored=[q for q in questions if isinstance(q,dict) and any(a.casefold() in str(q.get("question","")).casefold() for a in aliases)]
+            counts=[f["measure"]["value"] for f in state["facts"].values() if f["measure"]["type"]=="cardinality" and f["measure"]["exactness"]=="exact" and f["state"]=="active"]
+            anchored=[q for q in questions if isinstance(q,dict) and (any(a.casefold() in str(q.get("question","")).casefold() for a in aliases) or any(re.search(r"(?<![\\d.])"+re.escape(n)+r"(?![\\d.])",str(q.get("question",""))) for n in counts))]
             if not anchored: return 0
             if len(questions)!=1: raise ValueError("WBO requires one checked question per AskUserQuestion call")
             store.consume_question(ledger,questions[0]["question"],client=client,session=session,tool_use_id=payload.get("tool_use_id"))

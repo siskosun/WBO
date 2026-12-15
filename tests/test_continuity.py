@@ -273,3 +273,11 @@ def test_fact_dispute_resolution_requires_new_matching_evidence(ledger):
     state=store.show(lid)
     assert state["facts"][fa]["state"]=="active"
     assert state["facts"][fb]["state"]=="superseded"
+
+
+def test_answer_check_requires_conditional_language(ledger):
+    store,lid=ledger
+    a,b,i,fa,fb,fi,r,req=example(store,lid)
+    store.add_relation(lid,r)
+    assert store.answer_check(lid,"Group B has 34 accounts outside Group A.")["decision"]=="mismatch"
+    assert store.answer_check(lid,"If the 18 accounts are the intersection, Group B has 34 outside Group A.")["decision"]=="passed"
