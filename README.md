@@ -120,14 +120,14 @@ The optional [组织知识与学习插件安装与使用说明](examples/plugins
 The optional task-local continuity ledger retains EntitySets, exact facts and evidence-bearing relations across turns. It recalculates intersections/differences from the current ledger and returns conditional results when a relation remains an assumption. It does not replace source registration or the pinned numeric report gate.
 
     wbo continuity start --task "activity cohort review" --client "claude-code" --session-id "<host-session-id>" -w "<workspace>"
-    wbo continuity set-add set.json -w "<workspace>"
-    wbo continuity fact-add fact.json -w "<workspace>"
-    wbo continuity relation-add relation.json -w "<workspace>"
-    wbo continuity guard request.json -w "<workspace>"
-    wbo continuity answer-check answer.json -w "<workspace>"
-    wbo continuity show -w "<workspace>"
+    wbo continuity set-add set.json --ledger-id "<ledger-id>" -w "<workspace>"
+    wbo continuity fact-add fact.json --ledger-id "<ledger-id>" -w "<workspace>"
+    wbo continuity relation-add relation.json --ledger-id "<ledger-id>" -w "<workspace>"
+    wbo continuity guard request.json --ledger-id "<ledger-id>" -w "<workspace>"
+    wbo continuity answer-check answer.json --ledger-id "<ledger-id>" -w "<workspace>"
+    wbo continuity show --ledger-id "<ledger-id>" -w "<workspace>"
 
-The optional Claude Code adapter is documented in [Fact continuity v2](docs/fact-continuity-v2.md). Review and merge the example settings into client settings; opt in via .wbo/continuity/config.json. The adapter is best-effort and is not an OS security boundary. MessageDisplay changes display only; Stop can request a retry, but cannot rewrite the transcript. Run the real-client acceptance checks before production use.
+The optional Claude Code adapter is documented in [Fact continuity v2](docs/fact-continuity-v2.md). Review and merge the example settings into client settings; opt in via .wbo/continuity/config.json. The adapter is best-effort and is not an OS security boundary. MessageDisplay changes display only; Stop can request a retry, but cannot rewrite the transcript. Use the returned ledger_id in each command. See the [agent guide and real-client acceptance checklist](templates/continuity/agent-guide.md) before production use.
 
 ## Workspace layout
 
