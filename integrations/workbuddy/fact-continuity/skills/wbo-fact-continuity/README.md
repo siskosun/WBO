@@ -1,0 +1,11 @@
+# WBO WorkBuddy Hook adapter
+
+Use this adapter when a WorkBuddy Desktop session needs WBO fact continuity across turns.
+
+- The plugin-level UserPromptSubmit Hook calls a Node wrapper that invokes wbo continuity hook workbuddy.
+- The hook resolves the private WBO workspace, binds a ledger to WorkBuddy's session_id, captures the current user query as a hash-only receipt, and injects the ledger brief.
+- Optional user-level hooks add SessionStart, PreToolUse for AskUserQuestion, and PostToolUse confirmation. Merge examples/settings.extensions.example.json into ~/.workbuddy/settings.json; never replace existing settings.
+- WorkBuddy's documented Stop payload has no final assistant text, so this adapter does not claim final-answer numeric checking. Write-through snapshots make a PreCompact hook unnecessary.
+- See README.md for setup, privacy, limitations and acceptance.
+
+The WBO workspace must have .wbo/continuity/config.json with enabled: true, and the WorkBuddy process must inherit WBO_WORKSPACE unless the project cwd itself is the WBO workspace.

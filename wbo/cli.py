@@ -148,6 +148,8 @@ def main(argv=None):
             workspace = resolve_workspace(args.workspace, allow_unconfigured=True)
             _write_utf8(render_guide(workspace))
             return 0
+        if args.command=="continuity" and args.continuity_command=="hook":
+            _emit(continuity_cli.run(None,args));return 0
         workspace=resolve_workspace(getattr(args,"workspace",None))
         if args.command=="continuity":
             _emit(continuity_cli.run(workspace,args));return 0
