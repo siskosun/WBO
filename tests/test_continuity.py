@@ -247,3 +247,13 @@ def test_answer_check_does_not_stale_question_credential(ledger):
     store.answer_check(lid,"Group A contains 144 accounts.")
     assert store.show(lid)["ledger_revision"]==revision
     store.consume_question(lid,g["clarification_question"],client="test",session="session")
+
+
+def test_hook_registration_json_and_script_parse():
+    import ast
+    import json
+    from pathlib import Path
+    root=Path(__file__).resolve().parents[1]
+    settings=json.loads((root/"templates/hooks/claude-continuity-settings.example.json").read_text(encoding="utf-8"))
+    assert {"SessionStart","UserPromptSubmit","PreToolUse","PostToolUse","MessageDisplay","Stop"} <= set(settings["hooks"])
+    ast.parse((root/"templates/hooks/claude_continuity.py").read_text(encoding="utf-8"))

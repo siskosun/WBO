@@ -85,7 +85,11 @@ def main():
             return 0
         return 0
     except Exception as exc:
-        # Host hook failures are fail-open unless the client explicitly blocks on failure.
+        # AskUserQuestion is the only hard gate. Display and Stop remain fail-open.
+        if isinstance(payload, dict) and payload.get("hook_event_name") == "PreToolUse" and payload.get("tool_name") == "AskUserQuestion":
+            emit({"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",
+                  "permissionDecisionReason":"WBO could not validate this question: "+str(exc)[:1000]}})
+            return 0
         sys.stderr.write("WBO continuity hook: "+str(exc)+"\n")
         return 0
 
