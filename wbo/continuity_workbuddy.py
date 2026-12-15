@@ -130,7 +130,7 @@ def _context(store: LedgerStore, ledger_id: str, event: str, receipt: dict[str, 
 
 def _deny_question(reason: str) -> dict[str, Any]:
     return {
-        "continue": True,
+        "continue": False,
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
@@ -199,21 +199,48 @@ def _pre_tool_use(store: LedgerStore, ledger_id: str, session: str, payload: Map
             questions[0]["question"],
             client=CLIENT,
             session=session,
-            tool_use_id=_question_call_id(payload, questions[0]["question"]),
+            tool_use_id=_pre_question_call_id(
+                payload, session, state["ledger_revision"], questions[0]["question"]
+            ),
         )
         return _continue()
     except Exception as exc:
         return _deny_question(str(exc))
 
 
-def _question_call_id(payload: Mapping[str, Any], question: str) -> str | None:
+def _pre_question_call_id(
+    payload: Mapping[str, Any],
+    session: str,
+    ledger_revision: str,
+    question: str,
+) -> str:
     explicit = payload.get("tool_use_id")
     if isinstance(explicit, str) and explicit:
         return explicit
-    generation_id = payload.get("generation_id")
-    if isinstance(generation_id, str) and generation_id:
-        # generation_id is shared across Hook events in one assistant turn.
-        return "workbuddy:" + generation_id + ":" + raw_digest(question)
+    # Command Hooks do not document a stable tool-call ID. Bind the one-use
+    # credential to the session, exact question and pre-consumption revision.
+    return "workbuddy:" + session + ":" + ledger_revision + ":" + raw_digest(question)
+
+
+def _post_question_call_id(
+    payload: Mapping[str, Any],
+    state: dict[str, Any],
+    question: str,
+) -> str | None:
+    explicit = payload.get("tool_use_id")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    digest = raw_digest(question)
+    matches = [
+        guard for guard in state["guards"].values()
+        if guard.get("question_hash") == digest
+        and guard.get("decision") == "conditional_answer"
+        and guard.get("relation_ids")
+        and guard["guard_id"] in state["consumed"]
+        and isinstance(guard.get("consumption", {}).get("tool_use_id"), str)
+    ]
+    if len(matches) == 1:
+        return matches[0]["consumption"]["tool_use_id"]
     return None
 
 
@@ -234,12 +261,17 @@ def _post_tool_use(
         answers = tool_input.get("answers")
     if not isinstance(questions, list) or not isinstance(answers, dict):
         return _continue()
+    try:
+        state = store.show(ledger_id)
+    except Exception as exc:
+        _log("Could not read the consumed question credential: " + str(exc))
+        return _continue()
     for question in questions:
         if not isinstance(question, dict) or not isinstance(question.get("question"), str):
             continue
-        call_id = _question_call_id(payload, question["question"])
+        call_id = _post_question_call_id(payload, state, question["question"])
         if call_id is None:
-            _log("PostToolUse had no tool_use_id or generation_id; automatic relation confirmation was skipped.")
+            _log("PostToolUse did not match one consumed Question Guard credential; automatic relation confirmation was skipped.")
             continue
         answer = answers.get(question["question"])
         labels = [
