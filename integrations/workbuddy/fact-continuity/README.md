@@ -23,7 +23,7 @@ The Hook runs a small Node wrapper which invokes `wbo continuity hook workbuddy`
 - `WBO_WORKSPACE` set in the WorkBuddy process environment, unless the WorkBuddy project working directory is itself the WBO workspace.
 - This adapter uses only `command`-type plugin Hooks. The `CODEBUDDY_DISABLE_EXTENDED_PLUGIN_HOOKS` rollback flag still permits command Hooks; it only rejects the non-command plugin Hook types.
 
-If the WBO executable is not on PATH, set `WBO_EXECUTABLE` to its absolute path (for example, the WBO venv's `Scripts/wbo.exe` on Windows) in the environment inherited by WorkBuddy.
+If the WBO executable is not on PATH, set `WBO_EXECUTABLE` to its absolute path (for example, the WBO venv's `Scripts/wbo.exe` on Windows) in the environment inherited by WorkBuddy. The plugin-level Node wrapper uses this variable. The optional user-level settings invoke `wbo` directly, so those settings additionally require the WBO Scripts directory to be on WorkBuddy's PATH.
 
 ## Install
 
@@ -57,7 +57,7 @@ The plugin-level Hook intentionally registers only `UserPromptSubmit`, the event
 The optional settings add:
 
 - `PreToolUse` for `AskUserQuestion`: allow an unanchored question, but deny a question that mentions a registered set label or cardinality unless it exactly consumes a current, unexpired WBO Question Guard credential.
-- `PostToolUse` for `AskUserQuestion`: when `confirm_tool_answers` is explicitly enabled, accept an affirmative answer only if WorkBuddy supplies `tool_use_id` and an answer matching one of the displayed options. The setting is off by default.
+- `PostToolUse` for `AskUserQuestion`: when `confirm_tool_answers` is explicitly enabled, accept an affirmative answer only if the hook supplies a correlation ID and an answer matching one of the displayed options. The adapter uses `tool_use_id` when present, otherwise derives a question-scoped ID from WorkBuddy's optional per-turn `generation_id`. It reads answers from `tool_response.answers` or `tool_input.answers`. This remains off by default.
 
 The guard does not intercept ordinary natural-language questions typed directly by the model. It is not an operating-system security boundary.
 

@@ -11,7 +11,7 @@
 - WorkBuddy 进程环境中设置 `WBO_WORKSPACE`；只有当项目当前目录本身就是 WBO 工作区时才可以省略。
 - 本适配器只使用 `command` 类型插件 Hook。`CODEBUDDY_DISABLE_EXTENDED_PLUGIN_HOOKS` 回退开关仍允许 command Hook，只限制其他类型的插件 Hook。
 
-如果 WBO CLI 不在 PATH 中，设置 `WBO_EXECUTABLE` 为 `wbo.exe` 或 `wbo` 的绝对路径。插件内的 Node 包装脚本会使用这个变量调用 WBO。
+如果 WBO CLI 不在 PATH 中，设置 `WBO_EXECUTABLE` 为 `wbo.exe` 或 `wbo` 的绝对路径。插件级 Node 包装脚本会使用这个变量。注意，可选用户级 settings 配置直接调用 `wbo`，因此还必须把 WBO 的 Scripts 目录加入 WorkBuddy 的 PATH。
 
 ## 安装
 
@@ -58,7 +58,7 @@
 该配置增加：
 
 - `PreToolUse`：只匹配 `AskUserQuestion`。问题命中已登记集合名称或人数时，必须持有当前有效的 Question Guard 凭证，否则拒绝该工具调用。
-- `PostToolUse`：仅在 `confirm_tool_answers: true` 且 WorkBuddy 返回 `tool_use_id` 和选项答案时，才尝试确认关系。默认关闭；若宿主没有提供 `tool_use_id`，适配器会跳过自动确认。
+- `PostToolUse`：仅在 `confirm_tool_answers: true` 且 Hook 输入同时提供关联 ID 和选项答案时，才尝试确认关系。适配器优先使用 `tool_use_id`；若没有，则使用 WorkBuddy 同一轮事件共享的可选 `generation_id`，并附加问题哈希形成问题级关联 ID。答案从 `tool_response.answers` 或 `tool_input.answers` 读取。默认关闭。
 
 普通自然语言提问不会经过 `AskUserQuestion`，因此仍可能绕过 PreToolUse。该适配器不是操作系统级安全边界。
 
