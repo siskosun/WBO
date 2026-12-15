@@ -7,6 +7,26 @@ from pathlib import Path
 def emit(value):
     sys.stdout.write(json.dumps(value, ensure_ascii=False) + "\n")
 
+def context(store, ledger, receipt=None):
+    guide = (
+        "WBO fact continuity is enabled. For consequential multi-turn numeric/cohort tasks, "
+        "read wbo continuity show --ledger-id " + ledger + " in this workspace before asking for data. "
+        "Record relevant sets, facts and candidate relations; reuse existing IDs. "
+        "Never invent identity namespace, common universe, time window or membership snapshot. "
+        "A matched quote proves provenance, not the extracted meaning. Unknown scope is not equality. "
+        "Run continuity guard with the target expression before asking about known counts. "
+        "Answer directly on answer; on conditional_answer preserve every listed assumption. "
+        "Ask only the generated clarification if indispensable. Resolve target_mapping_required or "
+        "ambiguous_mapping against the ledger first. Do not ask for known or computable counts. "
+        "Use --ledger-id for each CLI call; see templates/continuity/agent-guide.md for JSON examples."
+    )
+    if receipt:
+        guide += ("\nCurrent user message receipt: " + json.dumps(receipt, ensure_ascii=True) +
+                  ". For hash-only evidence, supply the exact original message_text and quote; "
+                  "do not reconstruct missing text or treat it as confirmed.")
+    return guide + "\n\n" + store.brief(ledger)
+
+
 def main():
     payload = {}
     try:
@@ -24,21 +44,32 @@ def main():
         client="claude-code"
         if event=="SessionStart":
             state=store.start("Claude Code session",client,session)
-            emit({"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":store.brief(state["ledger_id"])}})
+            emit({"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":context(store,state["ledger_id"])}})
+            return 0
+        if event=="UserPromptSubmit":
+            state=store.start("Claude Code session",client,session)
+            ledger=state["ledger_id"]
+            prompt=payload.get("prompt")
+            receipt=None
+            if isinstance(prompt,str) and prompt:
+                receipt=store.capture(ledger,prompt,source_channel="host_prompt",
+                                      full=config["capture_mode"]=="full")["object"]
+            emit({"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":context(store,ledger,receipt)}})
             return 0
         ledger=store.active(client,session)
-        if event=="UserPromptSubmit":
-            prompt=payload.get("prompt")
-            if isinstance(prompt,str) and prompt: store.capture(ledger,prompt,source_channel="host_prompt")
-            return 0
         if event=="PreToolUse" and payload.get("tool_name")=="AskUserQuestion":
             tool_input=payload.get("tool_input") or {}
             questions=tool_input.get("questions")
-            if not isinstance(questions,list) or not questions: raise ValueError("AskUserQuestion has no questions")
+            if not isinstance(questions,list) or not questions or any(not isinstance(q,dict) or not isinstance(q.get("question"),str) or not q["question"].strip() for q in questions):
+                raise ValueError("AskUserQuestion has no valid questions")
             state=store.show(ledger)
-            aliases=[a for s in state["sets"].values() for a in [s["label"],*s.get("aliases",[])] if isinstance(a,str) and len(a)>1]
-            counts=[f["measure"]["value"] for f in state["facts"].values() if f["measure"]["type"]=="cardinality" and f["state"] in ("active","disputed")]
-            anchored=[q for q in questions if isinstance(q,dict) and (any(a.casefold() in str(q.get("question","")).casefold() for a in aliases) or any(re.search(r"(?<![\d.])"+re.escape(n)+r"(?![\d.])",str(q.get("question",""))) for n in counts))]
+            from wbo.continuity_schema import decimal_value
+            aliases=[a for s in state["sets"].values() if s["definition_status"]!="superseded" for a in [s["label"],*s.get("aliases",[])] if isinstance(a,str) and len(a)>1]
+            counts={decimal_value(f["measure"]["value"]) for f in state["facts"].values() if f["measure"]["type"]=="cardinality" and f["state"] in ("active","disputed")}
+            def has_anchor(question):
+                numbers=re.findall(r"(?<![\d.])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?![\d.])",question)
+                return any(a.casefold() in question.casefold() for a in aliases) or any(decimal_value(n) in counts for n in numbers if len(n)<=100)
+            anchored=[q for q in questions if has_anchor(q["question"])]
             if not anchored: return 0
             if len(questions)!=1: raise ValueError("WBO requires one checked question per AskUserQuestion call")
             store.consume_question(ledger,questions[0]["question"],client=client,session=session,tool_use_id=payload.get("tool_use_id"))

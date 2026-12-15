@@ -141,14 +141,15 @@ def validate_relation(value):
         return {**value, "left_set_id": a, "right_set_id": b}
     raise ValueError("Unsupported relation")
 
-def alignment(sets):
+def alignment(sets, *, allow_assumptions=False):
     for key in ALIGN:
         vals = [s.get(key) for s in sets]
         if not all(_known(v) for v in vals):
             return "unknown_" + key
         if len({canonical(v) for v in vals}) != 1:
             return "incompatible_" + key
-    if any(s.get("definition_status") != "confirmed" for s in sets):
+    allowed = {"confirmed", "assumption"} if allow_assumptions else {"confirmed"}
+    if any(s.get("definition_status") not in allowed for s in sets):
         return "unconfirmed_set_definition"
     return None
 

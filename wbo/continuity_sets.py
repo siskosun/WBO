@@ -20,7 +20,7 @@ def _count(state, sid):
         return None, "non_exact_cardinality"
     if len({(int(decimal_value(f["measure"]["value"])), f["measure"]["unit"]) for f in candidates}) != 1:
         return None, "ambiguous_cardinality"
-    return sorted(candidates, key=lambda f: f["fact_id"])[0], None
+    return sorted(candidates, key=lambda f: (f.get("assertion_status") != "reported", f["fact_id"]))[0], None
 
 def _val(fact):
     return int(decimal_value(fact["measure"]["value"]))
@@ -58,7 +58,7 @@ def evaluate(state, target):
             return {"decision": "clarify", "code": err, "clarification_question": "What is the exact cardinality of " + _name(state, sid) + "?", "used_set_ids": [sid]}
         if err:
             return _block(err)
-        return _result(_val(fact), [fact], [s], [], fact["measure"]["unit"], [sid] if s["definition_status"] != "confirmed" else [])
+        return _result(_val(fact), [fact], [s], [], fact["measure"]["unit"], [])
     if expr["op"] == "intersection":
         operands = expr["operands"]
     else:
@@ -67,7 +67,7 @@ def evaluate(state, target):
         return _block("nested_expression_not_supported")
     a, b = [x["ref"] for x in operands]
     sa, sb = [state["sets"][x] for x in (a, b)]
-    problem = alignment([sa, sb])
+    problem = alignment([sa, sb], allow_assumptions=True)
     if problem:
         return _block(problem)
     fa, ea = _count(state, a)
@@ -92,7 +92,7 @@ def evaluate(state, target):
         return _block("ambiguous_universe_definition")
     if universes:
         su = universes[0]
-        if alignment([sa, sb, su]):
+        if alignment([sa, sb, su], allow_assumptions=True):
             return _block("incompatible_universe_definition")
         fu, eu = _count(state, su["set_id"])
         if eu and eu != "missing_cardinality":
@@ -128,7 +128,7 @@ def evaluate(state, target):
                 disputed = True
                 continue
             si = state["sets"][r["left_set_id"]]
-            problem = alignment([sa, sb, si])
+            problem = alignment([sa, sb, si], allow_assumptions=True)
             if problem:
                 if r["status"] == "confirmed":
                     return _block(problem, relation_id=r["relation_id"])

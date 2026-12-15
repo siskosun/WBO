@@ -58,3 +58,7 @@ The answer checker requires an explicit conditional marker in a sentence that st
 Question Guard cross-checks explicit numeric tokens against registered cardinality facts as well as set aliases. If the prompt mentions a known count whose EntitySet is absent from the target expression and its resolved dependencies, the Guard returns target_mapping_required or ambiguous_mapping instead of treating the prompt as a new missing-data request. This remains a narrow token-to-count check, not natural-language parsing.
 
 Automatic relation confirmation from PostToolUse is off by default. Set confirm_tool_answers to true only after a real Claude Code client run confirms that tool_response.answers is the user's selected option for the exact guarded question. If the response does not match that shape, the relation remains an assumption and must be confirmed through a separate evidence-backed action.
+
+## Natural-language task entry and credential integrity
+
+UserPromptSubmit injects the current ledger brief and message receipt. Matched prose proves provenance, not semantics; literal structured assertions or pinned deterministic counts can promote a fact. Complete, aligned but provisional definitions support conditional calculations with unconfirmed sets listed; unknown or incompatible metadata still blocks. Credentials bind to revalidated evidence and ledger revision. The example uses onFailure:block for PreToolUse (Claude Code 2.1.295+). See [agent guide](../templates/continuity/agent-guide.md) for usage and real-client acceptance.
