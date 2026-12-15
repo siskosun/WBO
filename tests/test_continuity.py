@@ -349,3 +349,15 @@ def test_guard_detects_numeric_anchors_omitted_from_target(ledger):
     result=store.guard(lid,req)
     assert result["decision"]=="target_mapping_required"
     assert result["candidate_set_ids"]==[i]
+
+
+def test_tool_answer_auto_confirmation_is_opt_in(tmp_path):
+    import json
+    from wbo.continuity_store import LedgerStore
+    from wbo.workspace import init_workspace
+    ws=tmp_path/"ws"
+    init_workspace(ws)
+    store=LedgerStore(ws)
+    assert store.config()["confirm_tool_answers"] is False
+    (store.root/"config.json").write_text(json.dumps({"confirm_tool_answers":True}),encoding="utf-8")
+    assert store.config()["confirm_tool_answers"] is True

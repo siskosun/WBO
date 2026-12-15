@@ -56,3 +56,5 @@ Answer-check receipts are stored in a separate audit sidecar keyed to the ledger
 The answer checker requires an explicit conditional marker in a sentence that states a value available only through an assumption (for example, “if”, “assuming”, “如果” or “假设”). It remains an anchor-and-number consistency check, not a full semantic verifier.
 
 Question Guard cross-checks explicit numeric tokens against registered cardinality facts as well as set aliases. If the prompt mentions a known count whose EntitySet is absent from the target expression and its resolved dependencies, the Guard returns target_mapping_required or ambiguous_mapping instead of treating the prompt as a new missing-data request. This remains a narrow token-to-count check, not natural-language parsing.
+
+Automatic relation confirmation from PostToolUse is off by default. Set confirm_tool_answers to true only after a real Claude Code client run confirms that tool_response.answers is the user's selected option for the exact guarded question. If the response does not match that shape, the relation remains an assumption and must be confirmed through a separate evidence-backed action.

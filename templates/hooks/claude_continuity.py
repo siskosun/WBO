@@ -43,7 +43,7 @@ def main():
             if len(questions)!=1: raise ValueError("WBO requires one checked question per AskUserQuestion call")
             store.consume_question(ledger,questions[0]["question"],client=client,session=session,tool_use_id=payload.get("tool_use_id"))
             return 0
-        if event=="PostToolUse" and payload.get("tool_name")=="AskUserQuestion":
+        if event=="PostToolUse" and payload.get("tool_name")=="AskUserQuestion" and config["confirm_tool_answers"]:
             tool_input=payload.get("tool_input") or {}
             response=payload.get("tool_response") or {}
             answers=response.get("answers") if isinstance(response,dict) else None
