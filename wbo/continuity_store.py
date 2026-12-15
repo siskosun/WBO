@@ -82,7 +82,11 @@ def _replay(events):
         elif k == "fact_dispute_resolved":
             for fid in p["other_ids"]:
                 s["facts"][fid]["state"] = "superseded"
-            s["facts"][p["selected_id"]].update(p["evidence"], state="active")
+            obj = s["facts"][p["selected_id"]]
+            origins = sorted(set(obj["origins"]) | set(p["evidence"]["origins"]))
+            lineage = sorted(set(obj["provenance_refs"]) | set(p["evidence"]["provenance_refs"]))
+            obj.update(p["evidence"])
+            obj.update(origins=origins, provenance_refs=lineage, state="active")
         elif k == "relation_disputed":
             s["relations"][p["relation_id"]]["status"] = "disputed"
         elif k == "relation_dispute_resolved":
@@ -337,7 +341,7 @@ class LedgerStore:
                         if e["kind"] == "registered_source":
                             source_locator(self.workspace, e["source_id"], e["version"], e["locator"])
                         elif e["kind"] == "table_cardinality":
-                            current = verify_table_cardinality(self.workspace, e, self._assertion(obj, "fact"), state["sets"][obj["set_id"]])
+                            current = verify_table_cardinality(self.workspace, {k:v for k,v in e.items() if k != "verified_lineage"}, self._assertion(obj, "fact"), state["sets"][obj["set_id"]])
                             if current["lineage"] != e["verified_lineage"]:
                                 raise ValueError("Registered numeric evidence lineage changed")
                         elif e["kind"] == "session_message" and e.get("proof"):

@@ -281,3 +281,21 @@ def test_answer_check_requires_conditional_language(ledger):
     store.add_relation(lid,r)
     assert store.answer_check(lid,"Group B has 34 accounts outside Group A.")["decision"]=="mismatch"
     assert store.answer_check(lid,"If the 18 accounts are the intersection, Group B has 34 outside Group A.")["decision"]=="passed"
+
+
+def test_relation_dispute_resolution_requires_new_evidence(ledger):
+    store,lid=ledger
+    a,b,i,fa,fb,fi,r,req=example(store,lid)
+    r2={"relation_type":"set_equals_expression","left_set_id":i,
+        "right_expression":{"op":"intersection","operands":[{"ref":a},{"ref":b}]}}
+    first=store.add_relation(lid,r)["object"]
+    second=store.add_relation(lid,r2)["object"]
+    # Explicitly mark both competing relation records disputed before resolving.
+    store._write(lid,lambda state,p:("relation_disputed",{"relation_id":first["relation_id"]}),None)
+    store._write(lid,lambda state,p:("relation_disputed",{"relation_id":second["relation_id"]}),None)
+    selected=store.show(lid)["relations"][first["relation_id"]]
+    evidence_refs=evidence(store,lid,store._assertion(selected,"relation"))
+    store.resolve_relation_dispute(lid,first["relation_id"],[second["relation_id"]],evidence_refs,"explicit resolution")
+    state=store.show(lid)
+    assert state["relations"][first["relation_id"]]["status"]=="confirmed"
+    assert state["relations"][second["relation_id"]]["status"]=="superseded"
