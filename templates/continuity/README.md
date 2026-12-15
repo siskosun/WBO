@@ -51,11 +51,11 @@ WBO 初始化工作区后，会把本说明和 agent-guide.md 放在：
 
 ### WorkBuddy Desktop 插件 Hook
 
-WBO 提供 WorkBuddy 插件市场适配器。插件级 UserPromptSubmit 会自动恢复当前会话账本、提取当前用户问题、写入消息回执并注入 brief。安装说明、可选结构化提问拦截和限制见 [WorkBuddy Hook 接入说明](workbuddy.md)。
+WBO 提供 WorkBuddy 插件市场适配器。插件级 `UserPromptSubmit` 会自动恢复当前会话账本、提取当前用户问题、写入消息回执并注入 brief；`PreToolUse` 会拦截没有当前 Question Guard 凭证的结构化集合提问。安装说明和限制见 [WorkBuddy Hook 接入说明](workbuddy.md)。
 
-适配器调用 wbo continuity hook workbuddy。WorkBuddy 进程必须能从 PATH 找到 WBO CLI，并继承 WBO_WORKSPACE；如果项目工作目录本身就是 WBO 工作区，可以不设置该变量。
+适配器调用 `wbo continuity hook workbuddy`。WorkBuddy 进程必须能启动 Node.js、找到 WBO CLI，并继承 `WBO_WORKSPACE`；如果项目工作目录本身就是 WBO 工作区，可以不设置该变量。若 WBO 不在 PATH 中，可设置 `WBO_EXECUTABLE`。
 
-当前不注册 Stop 数字校验：WorkBuddy 官方 Stop 输入示例没有提供最终回复文本。账本在每次写入后都会原子更新 brief，不依赖 PreCompact。AskUserQuestion 的 PreToolUse 拦截属于可选用户级 Hook，不是插件级默认配置。
+当前不注册 Stop 数字校验：WorkBuddy 官方 Stop 输入示例没有提供最终回复文本。账本在每次写入后都会原子更新 brief，不依赖 PreCompact。`PostToolUse` 自动确认默认关闭；在真实客户端确认答案字段来源之前，不要启用。
 
 ### Claude Code 可选 Hook
 
