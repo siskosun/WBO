@@ -361,3 +361,32 @@ def test_tool_answer_auto_confirmation_is_opt_in(tmp_path):
     assert store.config()["confirm_tool_answers"] is False
     (store.root/"config.json").write_text(json.dumps({"confirm_tool_answers":True}),encoding="utf-8")
     assert store.config()["confirm_tool_answers"] is True
+
+
+def test_table_cardinality_requires_registered_pinned_source(tmp_path):
+    from wbo.ingest import ingest_source
+    from wbo.continuity_store import LedgerStore
+    from wbo.continuity_schema import canonical
+    from wbo.workspace import init_workspace
+    ws=tmp_path/"ws"
+    init_workspace(ws)
+    store=LedgerStore(ws)
+    (store.root/"config.json").write_text(json.dumps({"capture_mode":"full"}),encoding="utf-8")
+    lid=store.start("pinned table evidence","test","session")["ledger_id"]
+    csv=tmp_path/"accounts.csv"
+    csv.write_text("account_id,tier\nu1,A\nu2,A\nu2,A\nu3,B\n",encoding="utf-8")
+    receipt=ingest_source(ws,csv)
+    group={"label":"Tier A accounts","entity_grain":"account_id","identity_namespace":"wanba.account_id",
+           "universe_id":"U","membership_snapshot_id":"snapshot-1","analysis_scope":{"period":"test"},
+           "selection":{"identity_column":"account_id","filters":{"tier":"A"}}}
+    quote=canonical(store._assertion(group,"set"))
+    message=store.capture(lid,quote,full=True,source_channel="host_prompt")["object"]
+    sid=store.add_set(lid,{**group,"evidence_refs":[{"kind":"session_message","message_id":message["message_id"],"quote":quote}]})["object"]["set_id"]
+    fact={"set_id":sid,"measure":{"type":"cardinality","value":"2","unit":"account","exactness":"exact"}}
+    ref={"kind":"table_cardinality","source":{"source_id":receipt["source_id"],"version":receipt["source_sha256"]},
+         "column":"account_id","filters":{"tier":"A"}}
+    added=store.add_fact(lid,{**fact,"evidence_refs":[ref]})["object"]
+    assert added["assertion_status"]=="reported"
+    assert added["verification"]["source_integrity"]=="source_pinned"
+    assert added["verification"]["calculation"]=="deterministic_recomputed"
+    assert added["provenance_refs"]==[receipt["source_id"]+"@"+receipt["source_sha256"]]
