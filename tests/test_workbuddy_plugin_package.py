@@ -15,6 +15,7 @@ PLUGIN = ROOT / "integrations" / "workbuddy" / "fact-continuity"
 def test_workbuddy_marketplace_and_plugin_manifests_are_wired():
     marketplace = json.loads((ROOT / ".codebuddy-plugin" / "marketplace.json").read_text(encoding="utf-8"))
     entry = next(item for item in marketplace["plugins"] if item["name"] == "wbo-fact-continuity")
+    assert "version" not in entry
     source = (ROOT / entry["source"].removeprefix("./")).resolve()
     assert source == PLUGIN.resolve()
 
@@ -30,7 +31,7 @@ def test_workbuddy_marketplace_and_plugin_manifests_are_wired():
         if event == "UserPromptSubmit":
             assert "matcher" not in entry
         else:
-            assert entry["matcher"] == "AskUserQuestion"
+            assert entry["matcher"] == "^AskUserQuestion$"
         assert len(entry["hooks"]) == 1
         command = entry["hooks"][0]["command"]
         assert "CODEBUDDY_PLUGIN_ROOT" in command
