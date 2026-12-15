@@ -51,7 +51,7 @@ If the WBO executable is not on PATH, set `WBO_EXECUTABLE` to its absolute path 
 
 ## Optional structured-question guard
 
-The plugin-level Hook intentionally registers only `UserPromptSubmit`, the event exercised by the public WorkBuddy Desktop plugin example. To also guard structured `AskUserQuestion` calls, merge `examples/settings.extensions.example.json` into the active WorkBuddy user settings file; do not replace existing settings or other Hook entries. The active settings file is `settings.json` inside the configuration directory used by the installed WorkBuddy build. The CodeBuddy CLI default is `~/.codebuddy/settings.json`, but WorkBuddy may use a product-specific directory; `CODEBUDDY_CONFIG_DIR` can override the directory. Confirm the actual active path before editing; do not assume the CLI default or create a second settings file.
+The plugin registers `PreToolUse` and `PostToolUse` directly. `PreToolUse` automatically checks structured `AskUserQuestion` calls after installation; no user settings merge is required.
 
 The optional settings add:
 
