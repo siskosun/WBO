@@ -158,6 +158,7 @@ def test_pre_tool_use_blocks_numeric_cohort_question_without_set_label(tmp_path)
         "tool_input": {"questions": [{"question": "How many accounts are in the 144-user group?",
                                      "options": [{"label": "Yes"}, {"label": "No"}]}]},
     })
+    assert output["continue"] is False
     assert output["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
