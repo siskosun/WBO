@@ -256,9 +256,9 @@ def _post_tool_use(
     tool_input = payload.get("tool_input")
     response = payload.get("tool_response")
     questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
+    # Only a tool response can represent a user-selected answer. Do not
+    # promote model-supplied tool_input fields into user-confirmed evidence.
     answers = response.get("answers") if isinstance(response, dict) else None
-    if not isinstance(answers, dict) and isinstance(tool_input, dict):
-        answers = tool_input.get("answers")
     if not isinstance(questions, list) or not isinstance(answers, dict):
         return _continue()
     try:
