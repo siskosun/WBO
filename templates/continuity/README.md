@@ -49,14 +49,6 @@ WBO 初始化工作区后，会把本说明和 agent-guide.md 放在：
 
 在非 Claude Code 客户端中，让 Agent 先读取 agent-guide.md，并在任务开始时创建或恢复账本。当前没有通用的跨客户端 Hook；其他客户端是否自动读取账本，取决于 Agent 是否遵守工作区指南并调用 CLI。
 
-### WorkBuddy Desktop 插件 Hook
-
-WBO 提供 WorkBuddy 插件市场适配器。插件级 UserPromptSubmit 会自动恢复当前会话账本、提取当前用户问题、写入消息回执并注入 brief。安装说明、可选结构化提问拦截和限制见 [WorkBuddy Hook 接入说明](workbuddy.md)。
-
-适配器调用 wbo continuity hook workbuddy。WorkBuddy 进程必须能从 PATH 找到 WBO CLI，并继承 WBO_WORKSPACE；如果项目工作目录本身就是 WBO 工作区，可以不设置该变量。
-
-当前不注册 Stop 数字校验：WorkBuddy 官方 Stop 输入示例没有提供最终回复文本。账本在每次写入后都会原子更新 brief，不依赖 PreCompact。AskUserQuestion 的 PreToolUse 拦截属于可选用户级 Hook，不是插件级默认配置。
-
 ### Claude Code 可选 Hook
 
 Claude Code 适配器可以自动建立会话账本、记录用户消息回执，并在模型调用 AskUserQuestion 时检查是否存在有效的提问凭证。它是可选集成，不启用时，CLI 和 Agent 指南仍可单独使用。
