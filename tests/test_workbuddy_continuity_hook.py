@@ -18,29 +18,19 @@ def _workspace(tmp_path, *, confirm=False):
     store = LedgerStore(root)
     store.root.mkdir(parents=True, exist_ok=True)
     (store.root / "config.json").write_text(
-        json.dumps({
-            "enabled": True,
-            "capture_mode": "hash_only",
-            "display_guard": False,
-            "confirm_tool_answers": confirm,
-        }),
-        encoding="utf-8",
-    )
+        json.dumps({"enabled": True, "capture_mode": "hash_only", "display_guard": False,
+                    "confirm_tool_answers": confirm}), encoding="utf-8")
     return root, store
 
 
 def _set(store, ledger_id, label, count):
-    group = store.add_set(ledger_id, {
-        "label": label,
-        "entity_grain": "account",
-        "identity_namespace": "synthetic.account",
-        "universe_id": "U",
-        "membership_snapshot_id": "snapshot",
-        "analysis_scope": {"period": "test"},
-        "selection": {"name": label},
+    set_id = store.add_set(ledger_id, {
+        "label": label, "entity_grain": "account", "identity_namespace": "synthetic.account",
+        "universe_id": "U", "membership_snapshot_id": "snapshot",
+        "analysis_scope": {"period": "test"}, "selection": {"name": label},
     })["object"]["set_id"]
     store.add_fact(ledger_id, {
-        "set_id": group,
+        "set_id": set_id,
         "measure": {"type": "cardinality", "value": str(count), "unit": "account", "exactness": "exact"},
     })
 
@@ -112,7 +102,7 @@ def test_pre_tool_use_allows_unanchored_question(tmp_path):
     assert output == {"continue": True}
 
 
-def test_pre_tool_use_passes_exact_question_to_one_time_guard_credential(tmp_path, monkeypatch):
+def test_pre_tool_use_passes_exact_question_to_guard_credential(tmp_path, monkeypatch):
     workspace, store = _workspace(tmp_path)
     handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": "wb-session-valid",
                     "cwd": str(workspace), "prompt": "Review Group A."})
@@ -148,11 +138,10 @@ def test_post_tool_use_confirmation_is_opt_in_and_bound_to_tool_call(tmp_path, m
 
     monkeypatch.setattr(LedgerStore, "confirm_from_tool_answer", confirm)
     question = "Are these two groups the same cohort?"
+    tool_input = {"questions": [{"question": question, "options": [{"label": "Yes"}, {"label": "No"}]}]}
     output = handle_payload({"hook_event_name": "PostToolUse", "session_id": "wb-session-confirm",
                              "cwd": str(workspace), "tool_name": "AskUserQuestion", "tool_use_id": "wb-call-2",
-                             "tool_input": {"questions": [{"question": question,
-                                                           "options": [{"label": "Yes"}, {"label": "No"}]}]},
-                             "tool_response": {"answers": {question: "Yes"}}})
+                             "tool_input": tool_input, "tool_response": {"answers": {question: "Yes"}}})
     assert output == {"continue": True}
     assert observed == {"ledger_id": ledger_id, "tool_use_id": "wb-call-2", "question": question,
                         "answer": "Yes", "options": ["Yes", "No"]}
@@ -186,7 +175,6 @@ def test_hook_fails_open_without_workspace_or_when_disabled(tmp_path):
     output = handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": "wb-session-unconfigured",
                              "cwd": str(tmp_path), "prompt": "Do not create a ledger here."})
     assert output == {"continue": True}
-
     workspace = tmp_path / "disabled"
     init_workspace(workspace)
     disabled = handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": "wb-session-disabled",
