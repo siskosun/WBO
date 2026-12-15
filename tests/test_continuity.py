@@ -390,3 +390,12 @@ def test_table_cardinality_requires_registered_pinned_source(tmp_path):
     assert added["verification"]["source_integrity"]=="source_pinned"
     assert added["verification"]["calculation"]=="deterministic_recomputed"
     assert added["provenance_refs"]==[receipt["source_id"]+"@"+receipt["source_sha256"]]
+
+
+def test_answer_check_requires_qualification_for_unverified_fact(ledger):
+    store,lid=ledger
+    group=store.add_set(lid,{"label":"Unverified group","entity_grain":"account","identity_namespace":"ns",
+        "universe_id":"U","membership_snapshot_id":"S","analysis_scope":{"period":"test"},"selection":{}})["object"]
+    store.add_fact(lid,{"set_id":group["set_id"],"measure":{"type":"cardinality","value":"42","unit":"account","exactness":"exact"}})
+    assert store.answer_check(lid,"Unverified group has 42 accounts.")["decision"]=="mismatch"
+    assert store.answer_check(lid,"If the stated value is correct, Unverified group has 42 accounts.")["decision"]=="passed"

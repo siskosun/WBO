@@ -219,7 +219,10 @@ def check_answer(state, answer):
         conditional_values = set()
         for fact in state["facts"].values():
             if fact["set_id"] in matched and fact["state"] == "active" and fact["measure"]["type"] == "cardinality" and fact["measure"]["exactness"] == "exact":
-                allowed.add(str(decimal_value(fact["measure"]["value"]).normalize()))
+                value = str(decimal_value(fact["measure"]["value"]).normalize())
+                allowed.add(value)
+                if fact.get("assertion_status") != "reported" or state["sets"][fact["set_id"]].get("definition_status") != "confirmed":
+                    conditional_values.add(value)
         for item in state.get("derived", []):
             if item.get("decision") not in ("answer", "conditional_answer") or not set(matched) & set(item.get("used_set_ids", [])):
                 continue
