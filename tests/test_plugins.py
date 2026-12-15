@@ -397,14 +397,10 @@ def test_cohort_export_is_declarative_and_validated(tmp_path):
 
 
 def test_cohort_contract_rejects_duplicate_yaml_keys(tmp_path):
-    ws=tmp_path/"ws"
-    init_workspace(ws)
-    plugin=_make_plugin(ws.parent,"cohort-duplicate")
+    from wbo.plugins import _validate_plugin_cohorts
+    plugin=_make_plugin(tmp_path,"cohort-duplicate")
     (plugin/"cohorts").mkdir()
     (plugin/"cohorts"/"bad.yaml").write_text(
         "schema_version: 1\ncohorts: []\ncohorts: []\n",encoding="utf-8")
-    manifest=yaml.safe_load((plugin/"plugin.yaml").read_text(encoding="utf-8"))
-    manifest["exports"]={"cohorts_dir":"cohorts"}
-    (plugin/"plugin.yaml").write_text(yaml.safe_dump(manifest,sort_keys=False),encoding="utf-8")
-    install_plugin(ws,plugin)
-    assert not validate_active_plugin_set(ws)["ok"]
+    errors=_validate_plugin_cohorts("cohort-duplicate",plugin,"cohorts")
+    assert errors and "unique strings" in errors[0]
