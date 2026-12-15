@@ -299,3 +299,44 @@ def test_relation_dispute_resolution_requires_new_evidence(ledger):
     state=store.show(lid)
     assert state["relations"][first["relation_id"]]["status"]=="confirmed"
     assert state["relations"][second["relation_id"]]["status"]=="superseded"
+
+
+def test_claude_hook_session_question_display_and_stop(tmp_path, monkeypatch, capsys):
+    import io
+    import json
+    import runpy
+    import sys
+    from pathlib import Path
+    ws=tmp_path/"ws"
+    init_workspace(ws)
+    store=LedgerStore(ws)
+    (store.root/"config.json").write_text(json.dumps({"enabled":True,"capture_mode":"hash_only","display_guard":True}),encoding="utf-8")
+    hook=runpy.run_path(str(Path(__file__).resolve().parents[1]/"templates/hooks/claude_continuity.py"))["main"]
+
+    def invoke(payload):
+        monkeypatch.setattr(sys,"stdin",io.StringIO(json.dumps(payload)))
+        hook()
+        output=capsys.readouterr().out
+        return json.loads(output) if output.strip() else None
+
+    session="claude-session-1234567890"
+    start=invoke({"hook_event_name":"SessionStart","session_id":session,"cwd":str(ws)})
+    assert start["hookSpecificOutput"]["hookEventName"]=="SessionStart"
+    ledger=store.active("claude-code",session)
+    set_obj=store.add_set(ledger,{"label":"Cohort A","entity_grain":"account","identity_namespace":"test.account",
+        "universe_id":"U","membership_snapshot_id":"S","analysis_scope":{"period":"test"},"selection":{}})["object"]
+    store.add_fact(ledger,{"set_id":set_obj["set_id"],"measure":{"type":"cardinality","value":"144","unit":"account","exactness":"exact"}})
+
+    denied=invoke({"hook_event_name":"PreToolUse","session_id":session,"cwd":str(ws),
+        "tool_name":"AskUserQuestion","tool_use_id":"toolu-1234567890",
+        "tool_input":{"questions":[{"question":"How many Cohort A accounts?","options":[{"label":"Yes"},{"label":"No"}]}]}})
+    assert denied["hookSpecificOutput"]["permissionDecision"]=="deny"
+
+    display=invoke({"hook_event_name":"MessageDisplay","session_id":session,"cwd":str(ws),
+        "message_id":"0123456789abcdef0123456789abcdef","index":0,"final":True,
+        "delta":"Cohort A has 145 accounts."})
+    assert "display suppressed" in display["hookSpecificOutput"]["displayContent"]
+
+    stopped=invoke({"hook_event_name":"Stop","session_id":session,"cwd":str(ws),
+        "stop_hook_active":False,"last_assistant_message":"Cohort A has 145 accounts."})
+    assert stopped["decision"]=="block"
