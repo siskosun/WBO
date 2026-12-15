@@ -344,6 +344,18 @@ class LedgerStore:
                         obj[status] = "disputed"
                         obj["verification"] = {**obj["verification"], "semantic": "disputed"}
                         break
+                # Retain historical events but downgrade legacy token-only
+                # promotions if they lack qualifying assertion evidence.
+                if collection == "facts" and obj["state"] == "active" and obj.get("assertion_status") == "reported":
+                    expected = canonical(self._assertion(obj, "fact"))
+                    if not any(
+                        e["kind"] == "table_cardinality"
+                        or (e["kind"] == "registered_source" and e.get("locator", {}).get("quote") == expected)
+                        or (e["kind"] == "session_message" and e.get("proof")
+                            and e.get("quote_sha256") == raw_digest(expected))
+                        for e in obj.get("evidence_refs", [])
+                    ):
+                        obj["assertion_status"] = "unverified"
         return state
 
     def _project(self, events):

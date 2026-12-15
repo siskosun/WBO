@@ -501,3 +501,27 @@ def test_prompt_hook_returns_current_ledger_receipt_and_honors_privacy(tmp_path,
     assert len(state["messages"])==2
     full=next(m for m in state["messages"].values() if m["capture_mode"]=="full")
     assert (store.root/ledger/"messages"/(full["content_sha256"]+".txt")).read_text(encoding="utf-8")=="Full storage example"
+
+
+def test_legacy_prose_claim_is_downgraded_on_replay(ledger):
+    store,lid=ledger
+    sid,_=group(store,lid,"Group A",100)
+    prompt="Group A may have 100 accounts."
+    message=store.capture(lid,prompt,source_channel="host_prompt")["object"]
+    fact={"set_id":sid,"measure":{"type":"cardinality","value":"100","unit":"account","exactness":"exact"},
+          "evidence_refs":[{"kind":"session_message","message_id":message["message_id"],"quote":prompt,"message_text":prompt}]}
+    added=store.add_fact(lid,fact)["object"]
+    old_evidence={k:added[k] for k in ("origin","origins","provenance_refs","verification","evidence_refs")}
+    store._write(lid,lambda st,p:("fact_confirmed",{"fact_id":added["fact_id"],"evidence":old_evidence,"reason":"legacy behavior"}),None)
+    assert store.show(lid)["facts"][added["fact_id"]]["assertion_status"]=="unverified"
+
+def test_answer_check_rejects_direct_claim_using_derived_count(ledger):
+    store,lid=ledger
+    a,b,i,fa,fb,fi,r,req=example(store,lid)
+    rel=store.add_relation(lid,r)["object"]
+    store.confirm_relation(lid,rel["relation_id"],evidence(store,lid,store._assertion(rel,"relation")),"explicit")
+    assert store.answer_check(lid,"Group B has 34 accounts.")["claims"][0]["code"]=="wrong_set_cardinality"
+    assert store.answer_check(lid,"Group B 有 18 人。")["claims"][0]["code"]=="wrong_set_cardinality"
+    assert store.answer_check(lid,"Group B has 52 accounts.")["decision"]=="passed"
+    assert store.answer_check(lid,"Group B has 34 accounts outside Group A.")["decision"]=="passed"
+    assert store.answer_check(lid,"Group B is important.")["decision"]=="not_assessed"

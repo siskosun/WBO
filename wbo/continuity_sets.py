@@ -204,6 +204,7 @@ def check_answer(state, answer):
         return {"decision": "not_assessed", "code": "invalid_answer"}
     sentences = re.split(r"(?<=[。！？.!?])\s+|\n+", answer)
     claims = []
+    checked_numbers = 0
     conditional_markers = re.compile(r"\b(if|assuming|provided|subject to|conditional on)\b|如果|假设|前提|条件是|取决于", re.I)
     for sentence in sentences:
         matched = []
@@ -215,6 +216,36 @@ def check_answer(state, answer):
                 matched.append(sid)
         if not matched:
             continue
+        # Complete bare count claims refer to the named set, not a derived
+        # intersection or difference. Unrecognized prose uses the narrow
+        # token check below and is not semantic verification.
+        direct = []
+        for sid in matched:
+            group = state["sets"][sid]
+            for alias in [group["label"], *group.get("aliases", [])]:
+                if not alias:
+                    continue
+                match = re.fullmatch(
+                    r"\s*" + re.escape(alias) +
+                    r"(?:\s+(?:has|contains|comprises|totals)\s+|\s*(?:有|共有|共|人数为|数量为|为)\s*)"
+                    r"([+-]?\d+(?:\.\d+)?)\s*(?:accounts?|users?|people|persons?|人|位|个账号|个用户)[.。]?\s*",
+                    sentence, re.I)
+                if match:
+                    direct.append((sid, match.group(1)))
+        if len(set(direct)) == 1:
+            sid, token = direct[0]
+            fact, err = _count(state, sid)
+            if not err and len(token) <= 100:
+                checked_numbers += 1
+                code = None
+                if decimal_value(token) != decimal_value(fact["measure"]["value"]):
+                    code = "wrong_set_cardinality"
+                elif (fact.get("assertion_status") != "reported"
+                      or state["sets"][sid]["definition_status"] != "confirmed"):
+                    code = "missing_conditional_phrase"
+                if code:
+                    claims.append({"set_ids":[sid], "value":token, "sentence":sentence[:500], "code":code})
+                continue
         allowed = set()
         conditional_values = set()
         for fact in state["facts"].values():
@@ -233,16 +264,16 @@ def check_answer(state, answer):
                     conditional_values.add(value)
         numbers = re.findall(r"(?<![\d.])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?![\d.])", sentence)
         for token in numbers:
+            if len(token) > 100:
+                continue
             if re.search(r"\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}\b", sentence) and len(token) == 4 and token.startswith("20"):
                 continue
+            checked_numbers += 1
             value = str(decimal_value(token).normalize())
             if value not in allowed:
                 claims.append({"set_ids": sorted(matched), "value": token, "sentence": sentence[:500], "code": "number_not_in_ledger"})
             elif value in conditional_values and not conditional_markers.search(sentence):
                 claims.append({"set_ids": sorted(matched), "value": token, "sentence": sentence[:500], "code": "missing_conditional_phrase"})
-    return {"decision": "mismatch" if claims else "passed" if any(
-        any(isinstance(a,str) and len(a)>=2 and a.casefold() in sentence.casefold()
-            for a in [g["label"], *g.get("aliases",[])])
-        for sentence in sentences for g in state["sets"].values()) else "not_assessed",
-        "code": "unmatched_numeric_claim" if claims else "anchored_values_checked",
-        "claims": claims}
+    return {"decision": "mismatch" if claims else "passed" if checked_numbers else "not_assessed",
+            "code": "unmatched_numeric_claim" if claims else "anchored_values_checked" if checked_numbers else "no_numeric_claim_assessed",
+            "claims": claims}
