@@ -29,7 +29,7 @@ def test_workbuddy_marketplace_and_plugin_manifests_are_wired():
     assert "workbuddy-hook.mjs" in command
 
     extension = json.loads((PLUGIN / "examples" / "settings.extensions.example.json").read_text(encoding="utf-8"))
-    assert set(extension["hooks"]) == {"SessionStart", "PreToolUse", "PostToolUse"}
+    assert set(extension["hooks"]) == {"PreToolUse", "PostToolUse"}
     assert (PLUGIN / "skills" / "wbo-fact-continuity" / "SKILL.md").is_file()
     assert (PLUGIN / "README.md").is_file()
 

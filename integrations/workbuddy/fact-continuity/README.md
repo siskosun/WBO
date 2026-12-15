@@ -56,7 +56,6 @@ The plugin-level Hook intentionally registers only `UserPromptSubmit`, the event
 
 The optional settings add:
 
-- `SessionStart`: restore the session ledger and inject its brief before the first prompt. This requires `WBO_WORKSPACE`, because the documented SessionStart payload may not contain `cwd`.
 - `PreToolUse` for `AskUserQuestion`: allow an unanchored question, but deny a question that mentions a registered set label or cardinality unless it exactly consumes a current, unexpired WBO Question Guard credential.
 - `PostToolUse` for `AskUserQuestion`: when `confirm_tool_answers` is explicitly enabled, accept an affirmative answer only if WorkBuddy supplies `tool_use_id` and an answer matching one of the displayed options. The setting is off by default.
 

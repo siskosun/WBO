@@ -1,6 +1,6 @@
 # WorkBuddy Desktop Hook 接入说明
 
-本适配器通过 WorkBuddy 插件市场分发。插件级 Hook 负责 `UserPromptSubmit`；可选用户级 Hook 负责 `SessionStart`、`PreToolUse` 和 `PostToolUse`。两者调用同一个 `wbo continuity hook workbuddy` 入口。
+本适配器通过 WorkBuddy 插件市场分发。插件级 Hook 负责 `UserPromptSubmit`；可选用户级 Hook 负责 `PreToolUse` 和 `PostToolUse`。两者调用同一个 `wbo continuity hook workbuddy` 入口。
 
 ## 前置条件
 
@@ -57,7 +57,6 @@
 
 该配置增加：
 
-- `SessionStart`：在会话启动或恢复时加载账本摘要。此事件的输入可能没有 `cwd`，所以必须设置 `WBO_WORKSPACE`。
 - `PreToolUse`：只匹配 `AskUserQuestion`。问题命中已登记集合名称或人数时，必须持有当前有效的 Question Guard 凭证，否则拒绝该工具调用。
 - `PostToolUse`：仅在 `confirm_tool_answers: true` 且 WorkBuddy 返回 `tool_use_id` 和选项答案时，才尝试确认关系。默认关闭；若宿主没有提供 `tool_use_id`，适配器会跳过自动确认。
 

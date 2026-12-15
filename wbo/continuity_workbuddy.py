@@ -43,7 +43,7 @@ def _workspace(explicit: str | Path | None, payload: Mapping[str, Any]) -> Path 
         return None
     try:
         return resolve_workspace(selected)
-    except (OSError, ValueError):
+    except Exception:
         return None
 
 
