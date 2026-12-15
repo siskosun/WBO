@@ -57,7 +57,7 @@
 该配置增加：
 
 - `PreToolUse`：只匹配 `AskUserQuestion`。问题命中已登记集合名称或人数时，必须持有当前有效的 Question Guard 凭证，否则拒绝该工具调用。
-- `PostToolUse`：仅在 `confirm_tool_answers: true` 且答案与展示选项匹配时，才尝试确认关系。若 Hook 输入提供 `tool_use_id`，适配器直接使用；否则从账本中查找该问题唯一对应的已消费 Question Guard 凭证，并使用其中保存的关联 ID。答案从 `tool_response.answers` 或 `tool_input.answers` 读取。默认关闭。
+- `PostToolUse`：仅在 `confirm_tool_answers: true` 且答案与展示选项匹配时，才尝试确认关系。若 Hook 输入提供 `tool_use_id`，适配器直接使用；否则从账本中查找该问题唯一对应的已消费 Question Guard 凭证，并使用其中保存的关联 ID。答案从 `tool_response.answers` 或 `tool_input.answers` 读取。如果宿主没有在这两个位置提供答案映射，适配器会跳过确认，关系仍保持 assumption。默认关闭。
 
 普通自然语言提问不会经过 `AskUserQuestion`，因此仍可能绕过 PreToolUse。该适配器不是操作系统级安全边界。
 
