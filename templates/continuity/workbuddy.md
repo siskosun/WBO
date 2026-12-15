@@ -52,7 +52,7 @@
 
 ## 可选的结构化提问拦截
 
-插件级 Hook 只自动注册 `UserPromptSubmit`。如需拦截结构化 `AskUserQuestion`，将插件目录中的 `examples/settings.extensions.example.json` 合并到 WorkBuddy 实际使用的用户级 settings 文件。常见桌面版路径是 `~/.workbuddy/settings.json`；WorkBuddy AI / Global 版本可能使用 `~/.workbuddy-ai/settings.json`。先确认当前安装版本实际使用的配置目录，不要另建一份配置文件，也不要覆盖原有设置或其他 Hook。
+插件级 Hook 只自动注册 `UserPromptSubmit`。如需拦截结构化 `AskUserQuestion`，将插件目录中的 `examples/settings.extensions.example.json` 合并到 WorkBuddy 实际使用的用户级 settings 文件。应将配置合并到当前 WorkBuddy 实际使用的配置目录中的 `settings.json`。CodeBuddy CLI 默认路径是 `~/.codebuddy/settings.json`，但 WorkBuddy 可能使用独立的产品配置目录；`CODEBUDDY_CONFIG_DIR` 可以覆盖配置目录。先确认当前安装版本实际使用的路径，不要直接假定 CLI 默认路径，也不要另建一份配置文件或覆盖原有设置。
 
 该配置增加：
 
