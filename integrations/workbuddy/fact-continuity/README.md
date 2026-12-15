@@ -16,12 +16,12 @@ The Hook runs a small Node wrapper which invokes `wbo continuity hook workbuddy`
 
 ## Prerequisites
 
-- WorkBuddy Desktop with the plugin marketplace and plugin Hooks enabled.
+- WorkBuddy Desktop with the plugin marketplace and command-type plugin Hooks enabled. See the [official Hook reference](https://www.workbuddy.cn/docs/cli/hooks) for the host contract.
 - Node.js available to the WorkBuddy Hook runner.
 - WBO installed in an environment visible to WorkBuddy's Hook process. In a terminal opened with the same user environment, `wbo continuity --help` must work.
 - A WBO workspace initialized with `wbo init`.
 - `WBO_WORKSPACE` set in the WorkBuddy process environment, unless the WorkBuddy project working directory is itself the WBO workspace.
-- `CODEBUDDY_DISABLE_EXTENDED_PLUGIN_HOOKS` must not be `1`.
+- This adapter uses only `command`-type plugin Hooks. The `CODEBUDDY_DISABLE_EXTENDED_PLUGIN_HOOKS` rollback flag still permits command Hooks; it only rejects the non-command plugin Hook types.
 
 If the WBO executable is not on PATH, set `WBO_EXECUTABLE` to its absolute path (for example, the WBO venv's `Scripts/wbo.exe` on Windows) in the environment inherited by WorkBuddy.
 
