@@ -134,7 +134,7 @@ def _deny_question(reason: str) -> dict[str, Any]:
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": "WBO Question Guard: " + reason[:800],
+            "permissionDecisionReason": "WBO fact-continuity guard: Question Guard: " + reason[:800],
         },
     }
 
