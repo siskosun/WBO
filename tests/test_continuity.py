@@ -140,7 +140,7 @@ def test_unverified_fact_is_conditional(ledger):
     f=store.add_fact(lid,{"set_id":b["set_id"],"measure":{"type":"cardinality","value":"42","unit":"account","exactness":"exact"}})["object"]
     req={"question_text":"How many B accounts?", "target_expression":{"op":"cardinality","set":{"ref":b["set_id"]}}}
     result=store.guard(lid,req)
-    assert result["decision"]=="conditional_answer" and f["fact_id"] in result["conditional_on"]
+    assert result["decision"]=="conditional_answer" and f["fact_id"] in result["unverified_fact_ids"]
 
 def test_session_switch_archive_and_repair(ledger):
     store,lid=ledger

@@ -224,7 +224,7 @@ def check_answer(state, answer):
                 if re.search(r"\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}\b", sentence) and len(token) == 4 and token.startswith("20"):
                     continue
                 if str(decimal_value(token).normalize()) not in allowed:
-                    claims.append({"set_id": sid, "alias": alias, "value": token, "sentence": sentence[:500]})
+                    claims.append({"set_id": sid, "alias": alias, "value": token, "sentence": sentence[:500], "code": "number_not_in_ledger"})
     if claims:
         return {"decision": "mismatch", "code": "unmatched_numeric_claim", "claims": claims}
     anchored = any(any(isinstance(a,str) and len(a)>=2 and a.casefold() in sentence.casefold()
