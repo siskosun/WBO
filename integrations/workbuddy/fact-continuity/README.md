@@ -17,12 +17,13 @@ The Hook runs a small Node wrapper which invokes `wbo continuity hook workbuddy`
 ## Prerequisites
 
 - WorkBuddy Desktop with the plugin marketplace and command-type plugin Hooks enabled. See the [official Hook reference](https://www.workbuddy.cn/docs/cli/hooks) for the host contract.
+- On Windows, install Git for Windows. WorkBuddy runs command Hooks through Git Bash, not PowerShell or cmd.exe.
 - Node.js available to the WorkBuddy Hook runner.
 - WBO installed in an environment visible to WorkBuddy's Hook process. In a terminal opened with the same user environment, `wbo continuity --help` must work.
 - A WBO workspace initialized with `wbo init`.
 - `WBO_WORKSPACE` set in the WorkBuddy process environment, unless the WorkBuddy project working directory is itself the WBO workspace.
 
-If the WBO executable is not on PATH, set `WBO_EXECUTABLE` to its absolute path (for example, the WBO venv's `Scripts/wbo.exe` on Windows) in the environment inherited by WorkBuddy. The plugin-level Node wrapper uses this variable. The optional user-level settings invoke `wbo` directly, so those settings additionally require the WBO Scripts directory to be on WorkBuddy's PATH.
+If the WBO executable is not on PATH, set `WBO_EXECUTABLE` to its absolute executable path (for example, the WBO venv's `Scripts/wbo.exe` on Windows). Do not point it to a `.cmd` or `.bat` wrapper; the Node adapter invokes the executable directly without a shell.
 
 ## Install
 
@@ -49,14 +50,13 @@ If the WBO executable is not on PATH, set `WBO_EXECUTABLE` to its absolute path 
 5. In WorkBuddy, open **Experts · Skills · Connectors → Skills → Plugin Marketplace**, add `siskosun/WBO` as a marketplace source, then install and enable **WBO Fact Continuity**.
 6. Fully quit and reopen WorkBuddy. The plugin-level Hook is loaded when the plugin is enabled.
 
-## Optional structured-question guard
+## Structured-question guard
 
 The plugin registers `PreToolUse` and `PostToolUse` directly. `PreToolUse` automatically checks structured `AskUserQuestion` calls after installation; no user settings merge is required.
 
-The optional settings add:
+`PreToolUse` matches only the exact `AskUserQuestion` tool name. It denies a known-set or known-count question unless the exact current Question Guard clarification consumes a valid one-use credential. The denial applies to the tool call, not the whole Agent turn.
 
-- `PreToolUse` for `AskUserQuestion`: allow an unanchored question, but deny a question that mentions a registered set label or cardinality unless it exactly consumes a current, unexpired WBO Question Guard credential.
-- `PostToolUse` for `AskUserQuestion`: when `confirm_tool_answers` is explicitly enabled, accept an affirmative answer only if it matches a displayed option and the ledger contains exactly one consumed Question Guard credential for that exact question. It reads answers only from `tool_response.answers`; it deliberately ignores `tool_input.answers`, which may be model-supplied. If the host does not provide a response answer map, it skips confirmation and leaves the relation as an assumption. This remains off by default.
+`PostToolUse` relation confirmation remains off by default. The public Hook reference does not specify the answer shape for `AskUserQuestion`; WBO therefore reads only `tool_response.answers` and deliberately ignores `tool_input.answers`, which may be model-supplied. Keep `confirm_tool_answers: false` until a real WorkBuddy run verifies that the response answer map represents the user's actual selection.
 
 The guard does not intercept ordinary natural-language questions typed directly by the model. It is not an operating-system security boundary.
 
@@ -70,11 +70,11 @@ The guard does not intercept ordinary natural-language questions typed directly 
 
 ## Verify
 
-1. In the same environment used by WorkBuddy, run `wbo continuity --help` and `wbo continuity hook workbuddy`.
+1. In the same environment used by WorkBuddy, run `wbo continuity --help`. To smoke-test the Hook CLI without waiting for input, pipe an empty JSON object: `python -c "print('{}')" | wbo continuity hook workbuddy`.
 2. Start a new WorkBuddy session and submit a harmless test prompt.
 3. In the WBO workspace, run `wbo continuity show --ledger-id "<ledger_id>" -w "<workspace>"`. Confirm the ledger exists and the current prompt receipt is present.
 4. Confirm the injected context names the active ledger and the brief, without exposing the raw prompt in hash-only mode.
-5. If the optional settings are installed, test a known-set `AskUserQuestion` without a guard credential (it must be denied), then run a matching `wbo continuity guard` and verify the exact generated clarification can be consumed once.
+5. After installing the plugin, test a known-set `AskUserQuestion` without a guard credential (it must be denied), then run a matching `wbo continuity guard` and verify the exact generated clarification can be consumed once.
 6. Test normal unrelated questions and confirm they are not blocked.
 
 GitHub CI can verify deterministic payload handling and the CLI protocol. It cannot prove the actual WorkBuddy build loaded the marketplace plugin. Record the WorkBuddy version and complete a real-client replay before claiming reduced repeat-question rates or an acceptable false-block rate.
