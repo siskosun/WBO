@@ -399,3 +399,129 @@ def test_answer_check_requires_qualification_for_unverified_fact(ledger):
     store.add_fact(lid,{"set_id":group["set_id"],"measure":{"type":"cardinality","value":"42","unit":"account","exactness":"exact"}})
     assert store.answer_check(lid,"Unverified group has 42 accounts.")["decision"]=="mismatch"
     assert store.answer_check(lid,"If the stated value is correct, Unverified group has 42 accounts.")["decision"]=="passed"
+
+
+def test_provisional_aligned_groups_can_compute_conditional_answer(ledger):
+    store,lid=ledger
+    prompt="Group A has 144 accounts. Group B has 52 accounts. Group I has 18 accounts."
+    message=store.capture(lid,prompt,source_channel="host_prompt")["object"]
+    ids=[]; fact_ids=[]
+    for label,n in (("Group A",144),("Group B",52),("Group I",18)):
+        group=store.add_set(lid,{"label":label,"entity_grain":"account","identity_namespace":"test.account",
+            "universe_id":"U","membership_snapshot_id":"S","analysis_scope":{"period":"test"},
+            "selection":{"name":label}})["object"]
+        sid=group["set_id"]; ids.append(sid)
+        fact=store.add_fact(lid,{"set_id":sid,"measure":{"type":"cardinality","value":str(n),"unit":"account","exactness":"exact"},
+            "evidence_refs":[{"kind":"session_message","message_id":message["message_id"],
+                              "quote":label+" has "+str(n)+" accounts.","message_text":prompt}]})["object"]
+        assert fact["assertion_status"]=="unverified"
+        assert fact["origin"]=="session_prompt"
+        assert fact["verification"]["locator"]=="locator_verified"
+        fact_ids.append(fact["fact_id"])
+    a,b,i=ids
+    rel=store.add_relation(lid,{"relation_type":"set_equals_expression","left_set_id":i,
+        "right_expression":{"op":"intersection","operands":[{"ref":a},{"ref":b}]}})["object"]
+    r=store.guard(lid,{"question_text":"How many Group B accounts are outside Group A?",
+        "target_expression":{"op":"cardinality","set":{"op":"difference","left":{"ref":b},"right":{"ref":a}}}})
+    assert r["decision"]=="conditional_answer" and r["result"]["value"]=="34"
+    assert r["conditional_on"]==[rel["relation_id"]]
+    assert set(r["unconfirmed_set_ids"])==set(ids)
+    assert set(r["unverified_fact_ids"])==set(fact_ids)
+    direct=store.guard(lid,{"question_text":"How many Group B accounts?",
+        "target_expression":{"op":"cardinality","set":{"ref":b}}})
+    assert direct["conditional_on"]==[] and direct["unconfirmed_set_ids"]==[b]
+
+def test_negated_prose_does_not_promote_fact(ledger):
+    store,lid=ledger
+    sid,_=group(store,lid,"Group A",100)
+    prompt="Group A does NOT have 200 accounts."
+    m=store.capture(lid,prompt,source_channel="host_prompt")["object"]
+    result=store.add_fact(lid,{"set_id":sid,"measure":{"type":"cardinality","value":"200","unit":"account","exactness":"exact"},
+        "evidence_refs":[{"kind":"session_message","message_id":m["message_id"],"quote":prompt,"message_text":prompt}]})
+    assert result["object"]["assertion_status"]=="unverified"
+
+def test_numeric_anchor_handles_trailing_zero_and_duplicate_count(ledger):
+    store,lid=ledger
+    a,_=group(store,lid,"Group A",100)
+    b,_=group(store,lid,"Group B",20)
+    c,_=group(store,lid,"Group C",100)
+    r=store.guard(lid,{"question_text":"Is the 100.0 count relevant?","target_expression":{"op":"cardinality","set":{"ref":b}}})
+    assert r["decision"]=="ambiguous_mapping" and set(r["candidate_set_ids"])=={a,c}
+    r=store.guard(lid,{"question_text":"Group A has 100 accounts?","target_expression":{"op":"cardinality","set":{"ref":a}}})
+    assert r["decision"]=="answer"
+
+def test_consume_rejects_wrong_ledger_and_changed_source(ledger):
+    store,lid=ledger
+    a,b,i,fa,fb,fi,r,req=example(store,lid)
+    store.add_relation(lid,r)
+    g=store.guard(lid,req)
+    with pytest.raises(ValueError,match="Wrong active ledger"):
+        store.consume_question("0"*32,g["clarification_question"],client="test",session="session")
+    obj=store.show(lid)["facts"][fa]
+    mid=obj["evidence_refs"][0]["message_id"]
+    m=store.show(lid)["messages"][mid]
+    (store.root/lid/"messages"/(m["content_sha256"]+".txt")).write_text("changed",encoding="utf-8")
+    with pytest.raises(ValueError,match="stale"):
+        store.consume_question(lid,g["clarification_question"],client="test",session="session")
+
+def test_tool_answer_rejects_intervening_revision(ledger):
+    store,lid=ledger
+    a,b,i,fa,fb,fi,r,req=example(store,lid)
+    store.add_relation(lid,r)
+    g=store.guard(lid,req)
+    store.consume_question(lid,g["clarification_question"],client="test",session="session",tool_use_id="test-call")
+    store.capture(lid,"Intervening task input")
+    with pytest.raises(ValueError,match="stale"):
+        store.confirm_from_tool_answer(lid,tool_use_id="test-call",question=g["clarification_question"],
+                                       answer="Yes",options=["Yes","No"])
+
+def test_prompt_hook_returns_current_ledger_receipt_and_honors_privacy(tmp_path,monkeypatch,capsys):
+    import io, runpy, sys
+    ws=tmp_path/"ws"
+    init_workspace(ws)
+    store=LedgerStore(ws)
+    (store.root/"config.json").write_text(json.dumps({"enabled":True}),encoding="utf-8")
+    hook=runpy.run_path(str(Path(__file__).resolve().parents[1]/"templates/hooks/claude_continuity.py"))["main"]
+    def send(prompt):
+        payload={"hook_event_name":"UserPromptSubmit","session_id":"late-hook-session","cwd":str(ws),"prompt":prompt}
+        monkeypatch.setattr(sys,"stdin",io.StringIO(json.dumps(payload)))
+        assert hook()==0
+        return json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    prompt="Private synthetic example 42"
+    ctx=send(prompt)
+    ledger=store.active("claude-code","late-hook-session")
+    state=store.show(ledger)
+    m=next(iter(state["messages"].values()))
+    assert ledger in ctx and m["message_id"] in ctx
+    assert m["capture_mode"]=="hash_only" and prompt not in ctx
+    assert not (store.root/ledger/"messages").exists()
+    (store.root/"config.json").write_text(json.dumps({"enabled":True,"capture_mode":"full"}),encoding="utf-8")
+    assert ledger in send("Full storage example")
+    state=store.show(ledger)
+    assert len(state["messages"])==2
+    full=next(m for m in state["messages"].values() if m["capture_mode"]=="full")
+    assert (store.root/ledger/"messages"/(full["content_sha256"]+".txt")).read_text(encoding="utf-8")=="Full storage example"
+
+
+def test_legacy_prose_claim_is_downgraded_on_replay(ledger):
+    store,lid=ledger
+    sid,_=group(store,lid,"Group A",100)
+    prompt="Group A may have 100 accounts."
+    message=store.capture(lid,prompt,source_channel="host_prompt")["object"]
+    fact={"set_id":sid,"measure":{"type":"cardinality","value":"100","unit":"account","exactness":"exact"},
+          "evidence_refs":[{"kind":"session_message","message_id":message["message_id"],"quote":prompt,"message_text":prompt}]}
+    added=store.add_fact(lid,fact)["object"]
+    old_evidence={k:added[k] for k in ("origin","origins","provenance_refs","verification","evidence_refs")}
+    store._write(lid,lambda st,p:("fact_confirmed",{"fact_id":added["fact_id"],"evidence":old_evidence,"reason":"legacy behavior"}),None)
+    assert store.show(lid)["facts"][added["fact_id"]]["assertion_status"]=="unverified"
+
+def test_answer_check_rejects_direct_claim_using_derived_count(ledger):
+    store,lid=ledger
+    a,b,i,fa,fb,fi,r,req=example(store,lid)
+    rel=store.add_relation(lid,r)["object"]
+    store.confirm_relation(lid,rel["relation_id"],evidence(store,lid,store._assertion(rel,"relation")),"explicit")
+    assert store.answer_check(lid,"Group B has 34 accounts.")["claims"][0]["code"]=="wrong_set_cardinality"
+    assert store.answer_check(lid,"Group B 有 18 人。")["claims"][0]["code"]=="wrong_set_cardinality"
+    assert store.answer_check(lid,"Group B has 52 accounts.")["decision"]=="passed"
+    assert store.answer_check(lid,"Group B has 34 accounts outside Group A.")["decision"]=="passed"
+    assert store.answer_check(lid,"Group B is important.")["decision"]=="not_assessed"

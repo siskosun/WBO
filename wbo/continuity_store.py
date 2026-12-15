@@ -86,7 +86,7 @@ def _replay(events):
             origins = sorted(set(obj["origins"]) | set(p["evidence"]["origins"]))
             lineage = sorted(set(obj["provenance_refs"]) | set(p["evidence"]["provenance_refs"]))
             obj.update(p["evidence"])
-            obj.update(origins=origins, provenance_refs=lineage, state="active")
+            obj.update(origins=origins, provenance_refs=lineage, state="active", assertion_status="reported")
         elif k == "relation_disputed":
             s["relations"][p["relation_id"]]["status"] = "disputed"
         elif k == "relation_dispute_resolved":
@@ -307,21 +307,8 @@ class LedgerStore:
 
     @staticmethod
     def _supports_assertion(state, expected, quote):
-        if expected is None or not isinstance(quote, str):
-            return False
-        if quote == canonical(expected):
-            return True
-        # A reported numerical statement requires both a group anchor and the
-        # matching token. Its semantic correctness remains unassessed.
-        if expected.get("assert") != "fact":
-            return False
-        m = expected["measure"]
-        group = state["sets"][expected["set_id"]]
-        anchors = [group["label"], *group.get("aliases", [])]
-        if not any(a and a in quote for a in anchors):
-            return False
-        tokens = re.findall(r"(?<![\d.])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?![\d.])", quote)
-        return any(decimal_value(x) == decimal_value(m["value"]) for x in tokens)
+        # A matching quote proves provenance, not the meaning of free prose.
+        return expected is not None and isinstance(quote, str) and quote == canonical(expected)
 
     @staticmethod
     def _assertion(value, category):
@@ -357,6 +344,18 @@ class LedgerStore:
                         obj[status] = "disputed"
                         obj["verification"] = {**obj["verification"], "semantic": "disputed"}
                         break
+                # Retain historical events but downgrade legacy token-only
+                # promotions if they lack qualifying assertion evidence.
+                if collection == "facts" and obj["state"] == "active" and obj.get("assertion_status") == "reported":
+                    expected = canonical(self._assertion(obj, "fact"))
+                    if not any(
+                        e["kind"] == "table_cardinality"
+                        or (e["kind"] == "registered_source" and e.get("locator", {}).get("quote") == expected)
+                        or (e["kind"] == "session_message" and e.get("proof")
+                            and e.get("quote_sha256") == raw_digest(expected))
+                        for e in obj.get("evidence_refs", [])
+                    ):
+                        obj["assertion_status"] = "unverified"
         return state
 
     def _project(self, events):
@@ -570,6 +569,10 @@ class LedgerStore:
     def archive(self, ledger_id, reason):
         return self._write(ledger_id, lambda s, p: ("ledger_archived", {"reason": text(reason, "reason")}), None)
 
+    @staticmethod
+    def _evidence_snapshot(state):
+        return digest({k: state[k] for k in ("sets", "facts", "relations")})
+
     def guard(self, ledger_id, request, *, reconfirm=False, reason=None):
         fields(request, required=("question_text", "target_expression"), label="guard request")
         question = text(request["question_text"], "question_text")
@@ -584,15 +587,20 @@ class LedgerStore:
             # Only unambiguous explicit anchors. This is not a semantic parser.
             mentioned = set()
             for sid, obj in s["sets"].items():
-                if any(x and x in question for x in [obj["label"], *obj.get("aliases", [])]):
+                if obj["definition_status"] != "superseded" and any(x and x.casefold() in question.casefold() for x in [obj["label"], *obj.get("aliases", [])]):
                     mentioned.add(sid)
             numeric_candidates = set()
-            for fact in s["facts"].values():
-                if fact["state"] not in ("active", "disputed") or fact["measure"]["type"] != "cardinality":
+            tokens = re.findall(r"(?<![\d.])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?![\d.])", question)
+            for token in tokens:
+                if len(token) > 100:
                     continue
-                value = str(decimal_value(fact["measure"]["value"]).normalize())
-                if re.search(r"(?<![\d.])"+re.escape(value)+r"(?![\d.])", question):
-                    numeric_candidates.add(fact["set_id"])
+                value = decimal_value(token)
+                matches = {fact["set_id"] for fact in s["facts"].values()
+                           if fact["state"] in ("active", "disputed") and fact["measure"]["type"] == "cardinality"
+                           and decimal_value(fact["measure"]["value"]) == value
+                           and s["sets"][fact["set_id"]]["definition_status"] != "superseded"}
+                if not matches & involved:
+                    numeric_candidates.update(matches)
             unmapped = (mentioned | numeric_candidates) - involved
             if len(unmapped) > 1:
                 result = {"decision": "ambiguous_mapping", "candidate_set_ids": sorted(unmapped), "code": "multiple_unmapped_numeric_or_alias_anchors"}
@@ -611,6 +619,7 @@ class LedgerStore:
                        "target_hash": digest(target), "request_hash": raw_digest(question),
                        "question_hash": raw_digest(generated) if generated else None,
                        "decision": result["decision"], "dependency_ids": sorted(involved),
+                       "evidence_snapshot": self._evidence_snapshot(s),
                        "relation_ids": result.get("unconfirmed_relations", [])}
             event = self._append(ledger_id, events, "guard_checked", payload)
             self._project(events)
@@ -630,31 +639,12 @@ class LedgerStore:
                     handle.write(canonical(receipt)+"\n"); handle.flush(); os.fsync(handle.fileno())
             return result
 
-    def consume_question(self, ledger_id, question, *, client, session, task_key="default"):
+    def consume_question(self, ledger_id, question, *, client, session, task_key="default", tool_use_id=None):
         key = self._binding(client, session, task_key)
         with file_lock(self.lock):
             active = self._index(self._all()).get(tuple(key))
             if not active or active["archived"] or active["ledger_id"] != ledger_id:
                 raise ValueError("Wrong active ledger binding")
-            events = self._events(ledger_id)
-            state = _replay(events)
-            candidates = [g for g in state["guards"].values()
-                          if g.get("question_hash") == raw_digest(question)
-                          and g.get("decision") in ("clarify", "conditional_answer", "reconfirm")
-                          and g.get("issued_revision") == state["ledger_revision"]
-                          and g["guard_id"] not in state["consumed"]]
-            if len(candidates) != 1:
-                raise ValueError("Question does not match exactly one current unconsumed credential")
-            return self.consume(ledger_id, candidates[0]["guard_id"], question,
-                                client=client, session=session, task_key=task_key)
-
-    def consume_question(self, ledger_id, question, *, client, session, task_key="default", tool_use_id=None):
-        key = self._binding(client, session, task_key)
-        with file_lock(self.lock):
-            active = self._index(self._all()).get(tuple(key))
-            if not active or active["archived"]:
-                raise ValueError("no_active_ledger")
-            ledger_id = active["ledger_id"]
             state = _replay(self._events(ledger_id))
             candidates = [g for g in state["guards"].values()
                           if g.get("question_hash") == raw_digest(question)
@@ -678,7 +668,9 @@ class LedgerStore:
             return {"confirmed": False, "reason": "answer_not_affirmative"}
         with file_lock(self.lock):
             events = self._events(ledger_id)
-            state = _replay(events)
+            state = self._revalidate(_replay(events))
+            if state["archived"]:
+                raise ValueError("Ledger is archived")
             matches = [g for g in state["guards"].values()
                        if g.get("question_hash") == raw_digest(question)
                        and g.get("decision") == "conditional_answer"
@@ -687,7 +679,14 @@ class LedgerStore:
                        and g["guard_id"] in state["consumed"]]
             if len(matches) != 1 or len(matches[0]["relation_ids"]) != 1:
                 raise ValueError("Tool answer is not bound to exactly one consumed relation question")
-            relation_id = matches[0]["relation_ids"][0]
+            guard = matches[0]
+            consumption = guard["consumption"]
+            active = self._index(self._all()).get(tuple(consumption["binding"]))
+            if (not active or active["archived"] or active["ledger_id"] != ledger_id
+                or consumption["consumed_revision"] != state["ledger_revision"]
+                or guard.get("evidence_snapshot") != self._evidence_snapshot(state)):
+                raise ValueError("Tool answer references a stale ledger or evidence snapshot")
+            relation_id = guard["relation_ids"][0]
             relation = state["relations"].get(relation_id)
             if not relation or relation["status"] != "assumption":
                 raise ValueError("Relation is no longer an assumption")
@@ -711,11 +710,12 @@ class LedgerStore:
             if not active or active["archived"] or active["ledger_id"] != ledger_id:
                 raise ValueError("Wrong active ledger binding")
             events = self._events(ledger_id)
-            s = _replay(events)
+            s = self._revalidate(_replay(events))
             g = s["guards"].get(guard_id)
             if (not g or guard_id in s["consumed"] or g["issued_revision"] != s["ledger_revision"]
                 or g["decision"] not in ("clarify", "conditional_answer", "reconfirm")
-                or g["question_hash"] != raw_digest(question)):
+                or g["question_hash"] != raw_digest(question)
+                or g.get("evidence_snapshot") != self._evidence_snapshot(s)):
                 raise ValueError("Missing, stale, mismatched or consumed question credential")
             self._append(ledger_id, events, "credential_consumed", {"guard_id": guard_id, "question_hash": g["question_hash"], "binding": key, "tool_use_id": tool_use_id})
             self._project(events)
