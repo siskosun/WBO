@@ -138,17 +138,24 @@ class LedgerStore:
             if not isinstance(self.workspace_id, str) or not ID.fullmatch(self.workspace_id):
                 raise ValueError("Invalid continuity workspace identity")
 
-    def config(self):
-        path = safe_path(self.root, "config.json")
+    @staticmethod
+    def read_config(workspace):
+        root = safe_path(Path(workspace).resolve(), ".wbo/continuity")
+        path = safe_path(root, "config.json")
         config = {"enabled": False, "capture_mode": "hash_only", "display_guard": False,
                   "confirm_tool_answers": False}
         if path.exists():
             settings = _json(path)
             fields(settings, optional=tuple(config), label="continuity configuration")
             config.update(settings)
-        if config["capture_mode"] not in ("hash_only", "full") or any(type(config[k]) is not bool for k in ("enabled", "display_guard", "confirm_tool_answers")):
+        if config["capture_mode"] not in ("hash_only", "full") or any(
+            type(config[k]) is not bool for k in ("enabled", "display_guard", "confirm_tool_answers")
+        ):
             raise ValueError("Invalid continuity configuration")
         return config
+
+    def config(self):
+        return self.read_config(self.workspace)
 
     def _directory(self, ledger_id):
         if not isinstance(ledger_id, str) or not ID.fullmatch(ledger_id):
