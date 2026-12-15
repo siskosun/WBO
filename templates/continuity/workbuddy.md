@@ -39,7 +39,7 @@
 
 ## 插件级 Hook 做什么
 
-插件清单 `.codebuddy-plugin/plugin.json` 引用 `hooks/hooks.json`，后者只注册 `UserPromptSubmit`。WorkBuddy 启动插件 Hook 时会设置 `CODEBUDDY_PLUGIN_ROOT`。Node 包装脚本读取 Hook JSON，再调用 WBO CLI。
+插件清单 `.codebuddy-plugin/plugin.json` 引用 `hooks/hooks.json`。该文件注册 `UserPromptSubmit`，并为 `AskUserQuestion` 注册 `PreToolUse` 与 `PostToolUse`。WorkBuddy 插件 Hook 通过 `CODEBUDDY_PLUGIN_ROOT` 定位 Node 包装脚本；包装脚本再调用 WBO CLI。
 
 每轮用户提问时，WBO 会：
 
