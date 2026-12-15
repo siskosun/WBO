@@ -21,7 +21,8 @@ def test_workbuddy_marketplace_and_plugin_manifests_are_wired():
 
     manifest = json.loads((PLUGIN / ".codebuddy-plugin" / "plugin.json").read_text(encoding="utf-8"))
     assert manifest["name"] == entry["name"]
-    assert manifest["hooks"] == "./hooks/hooks.json"
+    assert manifest["version"] == "0.1.0"
+    assert "hooks" not in manifest
 
     hook_config = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))
     assert set(hook_config["hooks"]) == {"UserPromptSubmit", "PreToolUse", "PostToolUse"}
