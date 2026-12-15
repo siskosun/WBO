@@ -1,6 +1,6 @@
 # WorkBuddy Desktop Hook 接入说明
 
-本适配器通过 WorkBuddy 插件市场分发。插件级 Hook 负责 `UserPromptSubmit`；可选用户级 Hook 负责 `PreToolUse` 和 `PostToolUse`。两者调用同一个 `wbo continuity hook workbuddy` 入口。
+本适配器通过 WorkBuddy 插件市场分发。插件级 Hook 自动注册 `UserPromptSubmit`、`PreToolUse` 和 `PostToolUse`；后两者只匹配 `AskUserQuestion`。三个事件调用同一个 `wbo continuity hook workbuddy` 入口。
 
 ## 前置条件
 
