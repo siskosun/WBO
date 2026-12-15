@@ -242,3 +242,22 @@ Agent 根据已批准材料填写插件清单、指标定义、Skill、工作流
 ### 在 macOS 和 Windows 间共用工作区
 
 输出文件和数值清单须用独立路径。工作流启动时会检查仅大小写或 Unicode 写法不同的重名，以及冒号、尾随句点或空格。Finder 元数据和 AppleDouble 侧文件在资产发现时会跳过。旧版插件快照若已经锁定这些条目，应按当时的快照校验。
+
+
+## 事实连续性账本（可选）
+
+Fact Continuity 用于在同一任务的多轮对话中保留已确认的集合定义、数字事实及集合关系。它能对精确人数执行交集、差集计算；如果模型只推断了关系，没有得到确认，系统会保留条件并给出最小澄清问题。
+
+    wbo continuity start --task "活动人群分析" --client "claude-code" --session-id "<客户端会话 ID>" -w "<工作区>"
+    wbo continuity set-add set.json -w "<工作区>"
+    wbo continuity fact-add fact.json -w "<工作区>"
+    wbo continuity relation-add relation.json -w "<工作区>"
+    wbo continuity guard request.json -w "<工作区>"
+    wbo continuity answer-check answer.json -w "<工作区>"
+    wbo continuity show -w "<工作区>"
+
+set.json 声明实体粒度、身份命名空间、共同全集、成员快照、分析范围和筛选条件；fact.json 记录集合上的指标值及证据；relation.json 记录集合关系。模型推断的关系默认为 assumption。比如 144 人集合、52 人集合和一个 18 人的交集关系只有在证据确认后，差集 34 人才可作为无条件结论。
+
+**使用边界：** 未知的身份空间、成员快照或实体粒度不能视为相同；近似值、期望值不能参与精确集合运算。聊天中记录的数字不会自动成为正式报告证据，正式报告仍必须通过现有来源固定和数值复算门禁。
+
+Claude Code 可选 Hook 适配器见 Fact Continuity v2 技术规范和 templates/hooks/。需要先在真实客户端检查 Hook 输入输出、阻断和显示行为，才能依赖客户端保护。Hook 只是减少误操作，不是操作系统安全隔离。
