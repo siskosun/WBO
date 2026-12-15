@@ -147,7 +147,42 @@ def test_post_tool_use_confirmation_is_opt_in_and_bound_to_tool_call(tmp_path, m
                         "answer": "Yes", "options": ["Yes", "No"]}
 
 
-def test_post_tool_use_skips_confirmation_when_tool_use_id_is_missing(tmp_path, monkeypatch):
+def test_post_tool_use_uses_generation_id_for_exact_guarded_answer(tmp_path):
+    workspace, store = _workspace(tmp_path, confirm=True)
+    handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": "wb-session-generation-id",
+                    "cwd": str(workspace), "prompt": "Review the activity cohorts."})
+    ledger_id = store.active("workbuddy", "wb-session-generation-id")
+    guard = _conditional_question(store, ledger_id)
+    question = guard["clarification_question"]
+    generation_id = "wb-generation-7"
+    tool_input = {
+        "questions": [{"question": question, "options": [{"label": "Yes"}, {"label": "No"}]}],
+    }
+    pre = handle_payload({
+        "hook_event_name": "PreToolUse",
+        "session_id": "wb-session-generation-id",
+        "cwd": str(workspace),
+        "tool_name": "AskUserQuestion",
+        "generation_id": generation_id,
+        "tool_input": tool_input,
+    })
+    assert pre == {"continue": True}
+
+    post = handle_payload({
+        "hook_event_name": "PostToolUse",
+        "session_id": "wb-session-generation-id",
+        "cwd": str(workspace),
+        "tool_name": "AskUserQuestion",
+        "generation_id": generation_id,
+        "tool_input": {**tool_input, "answers": {question: "Yes"}},
+        "tool_response": {},
+    })
+    assert post == {"continue": True}
+    relation = next(iter(store.show(ledger_id)["relations"].values()))
+    assert relation["status"] == "confirmed"
+
+
+def test_post_tool_use_skips_confirmation_when_no_correlation_id_is_available(tmp_path, monkeypatch):
     workspace, store = _workspace(tmp_path, confirm=True)
     handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": "wb-session-no-call-id",
                     "cwd": str(workspace), "prompt": "Review the activity cohorts."})
@@ -156,8 +191,9 @@ def test_post_tool_use_skips_confirmation_when_tool_use_id_is_missing(tmp_path, 
     question = "Are these two groups the same cohort?"
     output = handle_payload({"hook_event_name": "PostToolUse", "session_id": "wb-session-no-call-id",
                              "cwd": str(workspace), "tool_name": "AskUserQuestion",
-                             "tool_input": {"questions": [{"question": question, "options": [{"label": "Yes"}]}]},
-                             "tool_response": {"answers": {question: "Yes"}}})
+                             "tool_input": {"questions": [{"question": question, "options": [{"label": "Yes"}]}],
+                                            "answers": {question: "Yes"}},
+                             "tool_response": {}})
     assert output == {"continue": True}
     assert called == []
 
