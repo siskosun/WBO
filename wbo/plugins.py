@@ -14,6 +14,7 @@ import yaml
 from . import __version__
 from .filesystem import ignore_platform_metadata, is_platform_metadata
 from .metrics import _load_metrics_from_dir, load_metrics_catalog
+from .validation_common import ManifestLoader
 from .util import atomic_write_text, file_lock, safe_path, sha256_file, write_json
 
 PLUGIN_ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
@@ -356,8 +357,8 @@ def _validate_plugin_cohorts(plugin_id: str, snap_root: Path, cohorts_rel: str) 
         try:
             if path.stat().st_size > 256 * 1024:
                 raise ValueError("file exceeds 256 KiB")
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or set(data) != {"schema_version", "cohorts"} or data["schema_version"] != 1:
+            data = yaml.load(path.read_text(encoding="utf-8"), Loader=ManifestLoader)
+            if not isinstance(data, dict) or set(data) != {"schema_version", "cohorts"} or type(data["schema_version"]) is not int or data["schema_version"] != 1:
                 raise ValueError("expected schema_version: 1 and cohorts only")
             if not isinstance(data["cohorts"], list):
                 raise ValueError("cohorts must be a list")

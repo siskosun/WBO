@@ -394,3 +394,17 @@ def test_cohort_export_is_declarative_and_validated(tmp_path):
         "schema_version: 1\ncohorts:\n  - id: bad\n    label: Bad\n    entity_grain: account\n    required_scope: [period]\n    definition: Bad\n    hooks: [evil]\n",
         encoding="utf-8")
     assert not validate_active_plugin_set(ws)["ok"]
+
+
+def test_cohort_contract_rejects_duplicate_yaml_keys(tmp_path):
+    ws=tmp_path/"ws"
+    init_workspace(ws)
+    plugin=_make_plugin(ws.parent,"cohort-duplicate")
+    (plugin/"cohorts").mkdir()
+    (plugin/"cohorts"/"bad.yaml").write_text(
+        "schema_version: 1\ncohorts: []\ncohorts: []\n",encoding="utf-8")
+    manifest=yaml.safe_load((plugin/"plugin.yaml").read_text(encoding="utf-8"))
+    manifest["exports"]={"cohorts_dir":"cohorts"}
+    (plugin/"plugin.yaml").write_text(yaml.safe_dump(manifest,sort_keys=False),encoding="utf-8")
+    install_plugin(ws,plugin)
+    assert not validate_active_plugin_set(ws)["ok"]
