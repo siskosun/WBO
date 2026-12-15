@@ -66,7 +66,8 @@ def main():
                     path.unlink(missing_ok=True);return 0
             record["text"]+=delta;record["next_index"]=idx+1
             if not final:
-                path.write_text(json.dumps(record,ensure_ascii=False),encoding="utf-8")
+                from wbo.util import atomic_write_text
+                atomic_write_text(path, json.dumps(record,ensure_ascii=False))
                 emit({"hookSpecificOutput":{"hookEventName":"MessageDisplay","displayContent":""}})
                 return 0
             path.unlink(missing_ok=True)

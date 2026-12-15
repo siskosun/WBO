@@ -40,3 +40,10 @@ The optional `exports.cohorts_dir` is included in the immutable plugin tree hash
 ## Claude Code adapter
 
 The optional command-hook adapter is `templates/hooks/claude_continuity.py`; merge `templates/hooks/claude-continuity-settings.example.json` into project settings after review. Enable it with `.wbo/continuity/config.json` set to `{ "enabled": true, "capture_mode": "hash_only", "display_guard": true }`. SessionStart binds the session and adds brief context; UserPromptSubmit records a hash-only prompt receipt; PreToolUse checks a single AskUserQuestion against a current text-bound credential; PostToolUse confirms a single relation only from an affirmative option returned for that exact consumed tool call; MessageDisplay buffers each assistant message until its final batch and replaces the display on a deterministic mismatch; Stop requests correction once. MessageDisplay is display-only and fail-open on hook failure. The adapter is Claude-specific; actual client tests are required before production reliance. Same-OS-user access means this is not a security boundary.
+
+
+## Registered table evidence
+
+A `table_cardinality` evidence reference must name a registered immutable `source_id` and `version`, the identity column, and filters exactly equal to the EntitySet selection. WBO reopens the registered table through the existing tabular loader, rejects missing identities, computes `count_distinct`, and records the exact source version, table view, filter set and count. This proves the reproducible table calculation and source pin, not the semantic correctness of the cohort definition or the source's completeness. Revalidation recomputes the lineage and disputes the fact if the registered evidence no longer verifies.
+
+Answer-check receipts are stored in a separate audit sidecar keyed to the ledger revision. They do not advance the fact ledger revision, so a display check cannot invalidate an outstanding question credential.

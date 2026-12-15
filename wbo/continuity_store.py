@@ -11,6 +11,7 @@ from .validation_common import fields, ident, text, source_locator
 from .continuity_schema import (canonical, digest, raw_digest, decimal_value, validate_set,
                                 validate_fact, validate_relation, expression, refs, fact_key, require_list)
 from .continuity_sets import evaluate, derived_projection, check_answer
+from .continuity_evidence import verify_table_cardinality
 
 ZERO = "0" * 64
 ID = re.compile(r"[0-9a-f]{32}")
@@ -154,7 +155,7 @@ class LedgerStore:
                     raise ValueError("Incomplete event record; recover from a verified backup")
                 e = json.loads(line)
                 h = e.pop("event_sha256")
-                if (e.get("schema_version") != 1 or e.get("ledger_id") != ledger_id or e.get("seq") != seq
+                if (e.get("schema_version") != 1 or e.get("workspace_id") != self.workspace_id or e.get("ledger_id") != ledger_id or e.get("seq") != seq
                     or e.get("prev_sha256") != previous or digest(e) != h):
                     raise ValueError("Event chain integrity check failed")
                 e["event_sha256"] = h
@@ -266,6 +267,16 @@ class LedgerStore:
                 if self._supports_assertion(s, expected, item["locator"].get("quote", "")):
                     verified.append(True)
                 refs_out.append(checked["source_id"]+"@"+checked["version"])
+            elif k == "table_cardinality":
+                if expected is None or expected.get("assert") != "fact":
+                    raise ValueError("table_cardinality evidence can only support a fact")
+                checked = verify_table_cardinality(self.workspace, item, expected, s["sets"][expected["set_id"]])
+                verification.update(source_integrity="source_pinned", locator="locator_verified",
+                                    calculation="deterministic_recomputed")
+                origin = "registered_source"
+                verified.append(True)
+                refs_out.extend(checked["provenance_refs"])
+                entry = {"kind":"table_cardinality", **item, "verified_lineage":checked["lineage"]}
             elif k in ("model_inference", "model_recounted", "tool_result"):
                 fields(item, required=("kind",), optional=("description",), label="unverified evidence")
                 origin = k
@@ -317,6 +328,10 @@ class LedgerStore:
                     try:
                         if e["kind"] == "registered_source":
                             source_locator(self.workspace, e["source_id"], e["version"], e["locator"])
+                        elif e["kind"] == "table_cardinality":
+                            current = verify_table_cardinality(self.workspace, e, self._assertion(obj, "fact"), state["sets"][obj["set_id"]])
+                            if current["lineage"] != e["verified_lineage"]:
+                                raise ValueError("Registered numeric evidence lineage changed")
                         elif e["kind"] == "session_message" and e.get("proof"):
                             m = state["messages"][e["message_id"]]
                             if m["capture_mode"] == "unavailable":
@@ -551,10 +566,12 @@ class LedgerStore:
             events = self._events(ledger_id)
             state = self._project(events)
             result = check_answer(state, answer)
-            self._append(ledger_id, events, "answer_checked", {
-                "ledger_revision": state["ledger_revision"], "answer_hash": raw_digest(answer),
-                "decision": result["decision"], "claim_codes": [x["code"] for x in result.get("claims", [])]})
-            self._project(events)
+            receipt = {"at": _now(), "ledger_revision": state["ledger_revision"], "answer_hash": raw_digest(answer),
+                       "decision": result["decision"], "claim_codes": [x["code"] for x in result.get("claims", [])]}
+            path = safe_path(self._directory(ledger_id), "checks.jsonl")
+            with file_lock(safe_path(self._directory(ledger_id), "checks")):
+                with path.open("a", encoding="utf-8", newline="\n") as handle:
+                    handle.write(canonical(receipt)+"\n"); handle.flush(); os.fsync(handle.fileno())
             return result
 
     def consume_question(self, ledger_id, question, *, client, session, task_key="default"):

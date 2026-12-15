@@ -236,3 +236,14 @@ def test_tool_answer_does_not_confirm_unrelated_or_negative(ledger):
         answer="否",options=["是","否"])
     assert not result["confirmed"]
     assert store.show(lid)["relations"][relation["relation_id"]]["status"]=="assumption"
+
+
+def test_answer_check_does_not_stale_question_credential(ledger):
+    store,lid=ledger
+    a,b,i,fa,fb,fi,r,req=example(store,lid)
+    store.add_relation(lid,r)
+    g=store.guard(lid,req)
+    revision=store.show(lid)["ledger_revision"]
+    store.answer_check(lid,"Group A contains 144 accounts.")
+    assert store.show(lid)["ledger_revision"]==revision
+    store.consume_question(lid,g["clarification_question"],client="test",session="session")
