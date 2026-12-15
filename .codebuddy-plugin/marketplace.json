@@ -1,0 +1,13 @@
+{
+  "name": "wbo",
+  "description": "Wanba Business OS client integrations.",
+  "owner": {"name": "Wanba Business OS", "url": "https://github.com/siskosun/WBO"},
+  "plugins": [
+    {
+      "name": "wbo-fact-continuity",
+      "description": "Task-local cohort facts, deterministic set calculations, and question guard for WorkBuddy.",
+      "source": "./integrations/workbuddy/fact-continuity",
+      "category": "skill"
+    }
+  ]
+}

@@ -79,6 +79,8 @@ Windows 上可以在文件资源管理器的「文档」中找这个文件夹，
 
 [事实连续性与提问防错完整使用说明](../templates/continuity/README.md) 包含安装、Claude Code 可选 Hook、144/52/18 案例、常用命令、证据边界和真实客户端验收要求。
 
+WorkBuddy Desktop 可从插件市场安装 [WBO Fact Continuity](../integrations/workbuddy/fact-continuity/README.md)。插件级 Hook 自动注入账本，并拦截没有有效 Question Guard 凭证的结构化 AskUserQuestion；无需手动修改用户级 Hook 配置。PostToolUse 自动确认默认关闭。安装和限制见 [WorkBuddy Hook 接入说明](../templates/continuity/workbuddy.md)。
+
 ### 执行带产物验收的工作流
 
 工作流是一套可反复使用的步骤，例如先取数据，再检查数据，最后出月报。直接告诉 Agent 你想做的事，它会找合适的流程。需要从其他系统取数时，说明哪份数据和什么期间，让 Agent 用已授权的工具处理。

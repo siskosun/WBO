@@ -1,0 +1,6 @@
+{
+  "name": "wbo-fact-continuity",
+  "version": "0.1.0",
+  "description": "Keep multi-turn cohort facts and relations available to WorkBuddy; calculate exact set differences and guard repeated structured questions.",
+  "author": {"name": "Wanba Business OS", "url": "https://github.com/siskosun/WBO"}
+}
