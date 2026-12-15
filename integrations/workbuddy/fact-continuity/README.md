@@ -4,13 +4,13 @@ This is the WorkBuddy Desktop plugin adapter for WBO's task-local fact-continuit
 
 ## What it does
 
-The plugin registers one plugin-level `UserPromptSubmit` command Hook. Before WorkBuddy processes each prompt, the hook:
+The plugin registers three plugin-level command Hooks:
 
-1. Resolves the configured WBO workspace.
-2. Creates or resumes the ledger bound to the WorkBuddy `session_id`.
-3. Extracts the current user query from WorkBuddy's joined `<user_query>` wrappers when present.
-4. Records a hash-only message receipt by default.
-5. Injects the current ledger ID, receipt, and brief as structured context.
+- `UserPromptSubmit`: creates or resumes the ledger bound to the WorkBuddy `session_id`, records a hash-only receipt for the current user query, and injects the ledger ID and brief.
+- `PreToolUse` (matched to `AskUserQuestion`): denies an unguarded or stale structured cohort question while allowing the Agent to continue and recover.
+- `PostToolUse` (matched to `AskUserQuestion`): can confirm a guarded relation only when `confirm_tool_answers` is explicitly enabled and the Hook payload contains a matching `tool_response.answers` map.
+
+All three events use the same Node wrapper and `wbo continuity hook workbuddy` entry point. No manual user-level settings edit is required.
 
 The Hook runs a small Node wrapper which invokes `wbo continuity hook workbuddy`. If WBO is missing, times out or returns invalid output, the wrapper emits `{"continue":true}` so a broken optional adapter does not block ordinary WorkBuddy prompts. If WBO is unavailable, the hook does not inject context and does not enforce the guard.
 
