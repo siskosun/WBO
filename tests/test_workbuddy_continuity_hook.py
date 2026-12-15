@@ -126,6 +126,23 @@ def test_pre_tool_use_ignores_unrelated_date_matching_known_count(tmp_path):
     assert output == {"continue": True}
 
 
+def test_pre_tool_use_ignores_how_many_years_question_with_known_count(tmp_path):
+    workspace, store = _workspace(tmp_path)
+    handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": "wb-session-years",
+                    "cwd": str(workspace), "prompt": "Review historical context."})
+    ledger_id = store.active("workbuddy", "wb-session-years")
+    _set(store, ledger_id, "Group A", 144)
+    output = handle_payload({
+        "hook_event_name": "PreToolUse",
+        "session_id": "wb-session-years",
+        "cwd": str(workspace),
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"questions": [{"question": "How many years have passed since 144 BCE?",
+                                     "options": [{"label": "2000"}, {"label": "2100"}]}]},
+    })
+    assert output == {"continue": True}
+
+
 def test_pre_tool_use_blocks_numeric_cohort_question_without_set_label(tmp_path):
     workspace, store = _workspace(tmp_path)
     handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": "wb-session-numeric",
