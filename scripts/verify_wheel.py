@@ -38,6 +38,9 @@ def main(wheel_directory):
         "wbo/_resources/templates/hooks/claude_continuity.py",
         "wbo/_resources/templates/hooks/claude-continuity-settings.example.json",
         "wbo/_resources/templates/continuity/agent-guide.md",
+        "wbo/_resources/templates/continuity/README.md",
+        "wbo/_resources/templates/continuity/workbuddy.md",
+        "wbo/continuity_workbuddy.py",
         "wbo/_resources/examples/campaign-planning-workflow.yaml",
         "wbo/_resources/vendor/knowledge-compiler/scripts/vault_lint.py",
         "wbo/_resources/vendor/knowledge-compiler/scripts/vault_query.py",
@@ -95,6 +98,9 @@ def main(wheel_directory):
         assert (workspace / "templates" / "plugins" / "plugin.yaml").is_file()
         assert (workspace / "templates" / "plugins" / "metrics.yaml").is_file()
         assert (workspace / "templates" / "workspace-policy.yaml").is_file()
+        assert (workspace / "templates" / "continuity" / "README.md").is_file()
+        assert (workspace / "templates" / "continuity" / "agent-guide.md").is_file()
+        assert (workspace / "templates" / "continuity" / "workbuddy.md").is_file()
         assert (workspace / "workflows" / "campaign-planning-workflow.yaml").is_file()
         for name in ("data-quality-check.yaml", "report-evidence.yaml", "query-receipt.yaml", "media-buying-report.md"):
             assert (workspace / "templates" / name).is_file()

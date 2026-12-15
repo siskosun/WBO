@@ -1,20 +1,12 @@
 """CLI adapter for the local fact-continuity ledger."""
 from __future__ import annotations
-
 import os
-
 from .continuity_store import LedgerStore, read_request
 from .validation_common import fields
-
 
 def add_parser(commands):
     parser = commands.add_parser("continuity", help="Task-local facts and deterministic question checks")
     sub = parser.add_subparsers(dest="continuity_command", required=True)
-
-    hook = sub.add_parser("hook", help="Handle a WorkBuddy lifecycle Hook event from stdin")
-    hook.add_argument("client", choices=("workbuddy",))
-    hook.add_argument("-w", "--workspace")
-
     def command(name, *, needs_input=False):
         p = sub.add_parser(name)
         p.add_argument("-w", "--workspace")
@@ -25,7 +17,6 @@ def add_parser(commands):
         if needs_input:
             p.add_argument("input")
         return p
-
     p = command("start")
     p.add_argument("--task", required=True)
     p.add_argument("--new", action="store_true")
@@ -43,16 +34,9 @@ def add_parser(commands):
     p = command("archive")
     p.add_argument("--reason", required=True)
 
-
 def run(workspace, args):
-    cmd = args.continuity_command
-    if cmd == "hook":
-        if args.client != "workbuddy":
-            raise ValueError("Unsupported continuity Hook client")
-        from .continuity_workbuddy import run_from_stdin
-        return run_from_stdin(args.workspace)
-
     store = LedgerStore(workspace)
+    cmd = args.continuity_command
     if cmd == "start":
         if not args.session_id or args.ledger_id:
             raise ValueError("start requires --session-id and does not accept --ledger-id")
@@ -87,10 +71,10 @@ def run(workspace, args):
             fields(request, required=("relation_id", "evidence_refs", "reason"), label="confirmation")
             value = store.confirm_relation(ledger_id, **request)
         elif cmd == "fact-resolve":
-            fields(request, required=("selected_id", "other_ids", "evidence_refs", "reason"), label="fact dispute resolution")
+            fields(request, required=("selected_id","other_ids","evidence_refs","reason"), label="fact dispute resolution")
             value = store.resolve_fact_dispute(ledger_id, **request)
         elif cmd == "relation-resolve":
-            fields(request, required=("selected_id", "other_ids", "evidence_refs", "reason"), label="relation dispute resolution")
+            fields(request, required=("selected_id","other_ids","evidence_refs","reason"), label="relation dispute resolution")
             value = store.resolve_relation_dispute(ledger_id, **request)
         elif cmd == "supersede":
             fields(request, required=("category", "old_id", "replacement_id", "evidence_refs", "reason"), label="supersession")

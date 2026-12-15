@@ -71,6 +71,16 @@ Windows 上可以在文件资源管理器的「文档」中找这个文件夹，
 
 > 查一下上次月报里的销售额是怎么算的。给我找到的口径和出处，等我确认后写进工作区的笔记。
 
+### 跨轮次事实连续性与重复提问防护
+
+当专题分析需要多轮复用用户群体、数字和集合关系时，可以启用 WBO 事实连续性。Agent 会把相关事实登记到任务账本，用 WBO 计算精确人数的交集和差集；关系尚未确认时保留条件结果，不把口述数字直接当成已核实数据。
+
+> 本次任务使用 WBO 事实连续性。先读取账本和 Agent 操作指南。后续每次向我询问数据前，先检查已有事实和可推导结果；缺少关系时只问真正影响结论的最小问题。不要自行补齐未知口径，也不要把条件结果写成已确认事实。
+
+[事实连续性与提问防错完整使用说明](../templates/continuity/README.md) 包含安装、Claude Code 可选 Hook、144/52/18 案例、常用命令、证据边界和真实客户端验收要求。
+
+WorkBuddy Desktop 可从插件市场安装 [WBO Fact Continuity](../integrations/workbuddy/fact-continuity/README.md)。插件级 Hook 自动注入账本；如需拦截结构化 AskUserQuestion，再合并用户级 Hook 配置。安装和限制见 [WorkBuddy Hook 接入说明](../templates/continuity/workbuddy.md)。
+
 ### 执行带产物验收的工作流
 
 工作流是一套可反复使用的步骤，例如先取数据，再检查数据，最后出月报。直接告诉 Agent 你想做的事，它会找合适的流程。需要从其他系统取数时，说明哪份数据和什么期间，让 Agent 用已授权的工具处理。
@@ -242,24 +252,3 @@ Agent 根据已批准材料填写插件清单、指标定义、Skill、工作流
 ### 在 macOS 和 Windows 间共用工作区
 
 输出文件和数值清单须用独立路径。工作流启动时会检查仅大小写或 Unicode 写法不同的重名，以及冒号、尾随句点或空格。Finder 元数据和 AppleDouble 侧文件在资产发现时会跳过。旧版插件快照若已经锁定这些条目，应按当时的快照校验。
-
-
-## 事实连续性账本（可选）
-
-Fact Continuity 用于在同一任务的多轮对话中保留已确认的集合定义、数字事实及集合关系。它能对精确人数执行交集、差集计算；如果模型只推断了关系，没有得到确认，系统会保留条件并给出最小澄清问题。
-
-    wbo continuity start --task "活动人群分析" --client "claude-code" --session-id "<客户端会话 ID>" -w "<工作区>"
-    wbo continuity set-add set.json --ledger-id "<账本ID>" -w "<工作区>"
-    wbo continuity fact-add fact.json --ledger-id "<账本ID>" -w "<工作区>"
-    wbo continuity relation-add relation.json --ledger-id "<账本ID>" -w "<工作区>"
-    wbo continuity guard request.json --ledger-id "<账本ID>" -w "<工作区>"
-    wbo continuity answer-check answer.json --ledger-id "<账本ID>" -w "<工作区>"
-    wbo continuity show --ledger-id "<账本ID>" -w "<工作区>"
-
-set.json 声明实体粒度、身份命名空间、共同全集、成员快照、分析范围和筛选条件；fact.json 记录集合上的指标值及证据；relation.json 记录集合关系。模型推断的关系默认为 assumption。比如 144 人集合、52 人集合和一个 18 人的交集关系只有在证据确认后，差集 34 人才可作为无条件结论。
-
-**使用边界：** 未知的身份空间、成员快照或实体粒度不能视为相同；近似值、期望值不能参与精确集合运算。聊天中记录的数字不会自动成为正式报告证据，正式报告仍必须通过现有来源固定和数值复算门禁。
-
-Claude Code 可选 Hook 适配器见 Fact Continuity v2 技术规范和 templates/hooks/。需要先在真实客户端检查 Hook 输入输出、阻断和显示行为，才能依赖客户端保护。Hook 只是减少误操作，不是操作系统安全隔离。
-
-账本 ID 使用 start 返回的 ledger_id；启用 Claude Code 适配器后，每轮输入会附带当前账本和消息回执。普通原话只能证明出处，不能自动证明模型提取的语义。口径相容但尚待确认时可以先作条件推导，不必让用户逐条重填 JSON。参见 [Agent 操作与客户端验收指南](../templates/continuity/agent-guide.md)。
