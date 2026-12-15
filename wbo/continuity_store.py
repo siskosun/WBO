@@ -283,7 +283,7 @@ class LedgerStore:
                 if expected is None or expected.get("assert") != "fact":
                     raise ValueError("table_cardinality evidence can only support a fact")
                 checked = verify_table_cardinality(self.workspace, item, expected, s["sets"][expected["set_id"]])
-                verification.update(source_integrity="source_pinned", locator="locator_verified",
+                verification.update(source_integrity="source_pinned", locator="not_applicable",
                                     calculation="deterministic_recomputed")
                 origin = "registered_source"
                 verified.append(True)
