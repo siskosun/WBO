@@ -50,11 +50,9 @@
 
 如果 Node 包装脚本无法启动 WBO、WBO 超时或返回无效 JSON，脚本输出 `{"continue":true}`，让 WorkBuddy 正常处理用户消息。此时账本注入和提问拦截不会生效。
 
-## 可选的结构化提问拦截
+## 结构化提问拦截
 
-插件级 Hook 只自动注册 `UserPromptSubmit`。如需拦截结构化 `AskUserQuestion`，将插件目录中的 `examples/settings.extensions.example.json` 合并到 WorkBuddy 实际使用的用户级 settings 文件。应将配置合并到当前 WorkBuddy 实际使用的配置目录中的 `settings.json`。CodeBuddy CLI 默认路径是 `~/.codebuddy/settings.json`，但 WorkBuddy 可能使用独立的产品配置目录；`CODEBUDDY_CONFIG_DIR` 可以覆盖配置目录。先确认当前安装版本实际使用的路径，不要直接假定 CLI 默认路径，也不要另建一份配置文件或覆盖原有设置。
-
-该配置增加：
+插件级 `PreToolUse` 自动匹配 `AskUserQuestion`，无需手动合并用户级设置。
 
 - `PreToolUse`：只匹配 `AskUserQuestion`。问题命中已登记集合名称或人数时，必须持有当前有效的 Question Guard 凭证，否则拒绝该工具调用。
 - `PostToolUse`：仅在 `confirm_tool_answers: true` 且答案与展示选项匹配时，才尝试确认关系。若 Hook 输入提供 `tool_use_id`，适配器直接使用；否则从账本中查找该问题唯一对应的已消费 Question Guard 凭证，并使用其中保存的关联 ID。答案从 `tool_response.answers` 或 `tool_input.answers` 读取。如果宿主没有在这两个位置提供答案映射，适配器会跳过确认，关系仍保持 assumption。默认关闭。
