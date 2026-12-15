@@ -134,7 +134,7 @@ def _deny_question(reason: str) -> dict[str, Any]:
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": "WBO fact-continuity guard: " + reason[:800],
+            "permissionDecisionReason": "WBO Question Guard: " + reason[:800],
         },
     }
 
@@ -291,7 +291,8 @@ def handle_payload(payload: Any, explicit_workspace: str | Path | None = None) -
                     }
         return _continue()
     except Exception as exc:
-        if event == "PreToolUse" and payload.get("tool_name") == "AskUserQuestion" and enabled:
+        if (event == "PreToolUse" and payload.get("tool_name") == "AskUserQuestion"
+                and enabled and str(exc) != "no_active_ledger"):
             return _deny_question("The ledger or current Question Guard credential could not be verified: " + str(exc))
         _log(str(exc))
         return _continue()
