@@ -109,6 +109,40 @@ def test_pre_tool_use_denies_known_cohort_question_without_current_credential(tm
     assert output["hookSpecificOutput"]["permissionDecisionReason"].startswith("WBO fact-continuity guard:")
 
 
+def test_pre_tool_use_ignores_unrelated_date_matching_known_count(tmp_path):
+    workspace, store = _workspace(tmp_path)
+    handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": "wb-session-date",
+                    "cwd": str(workspace), "prompt": "Review historical context."})
+    ledger_id = store.active("workbuddy", "wb-session-date")
+    _set(store, ledger_id, "Group A", 144)
+    output = handle_payload({
+        "hook_event_name": "PreToolUse",
+        "session_id": "wb-session-date",
+        "cwd": str(workspace),
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"questions": [{"question": "Was 144 BCE the year this treaty was signed?",
+                                     "options": [{"label": "Yes"}, {"label": "No"}]}]},
+    })
+    assert output == {"continue": True}
+
+
+def test_pre_tool_use_blocks_numeric_cohort_question_without_set_label(tmp_path):
+    workspace, store = _workspace(tmp_path)
+    handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": "wb-session-numeric",
+                    "cwd": str(workspace), "prompt": "Review the cohorts."})
+    ledger_id = store.active("workbuddy", "wb-session-numeric")
+    _set(store, ledger_id, "Group A", 144)
+    output = handle_payload({
+        "hook_event_name": "PreToolUse",
+        "session_id": "wb-session-numeric",
+        "cwd": str(workspace),
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"questions": [{"question": "How many accounts are in the 144-user group?",
+                                     "options": [{"label": "Yes"}, {"label": "No"}]}]},
+    })
+    assert output["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
 def test_pre_tool_use_allows_unanchored_question(tmp_path):
     workspace, store = _workspace(tmp_path)
     handle_payload({"hook_event_name": "UserPromptSubmit", "session_id": "wb-session-unrelated",

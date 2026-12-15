@@ -155,6 +155,15 @@ def _has_ledger_anchor(state: dict[str, Any], question: str) -> bool:
     }
     if any(alias.casefold() in question.casefold() for alias in aliases):
         return True
+    count_context = re.search(
+        r"\b(?:how\s+many|number\s+of|count|users?|accounts?|members?|people|cohorts?|sets?|"
+        r"intersection|difference|overlap|outside|higher|lower|greater|less)\b"
+        r"|多少|人数|用户|账号|成员|人群|群体|集合|交集|差集|名单|大于|小于|高于|低于|相差|重叠|不在",
+        question,
+        re.IGNORECASE,
+    )
+    if not count_context:
+        return False
     numbers = re.findall(r"(?<![\d.])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?![\d.])", question)
     return any(decimal_value(token) in counts for token in numbers if len(token) <= 100)
 
