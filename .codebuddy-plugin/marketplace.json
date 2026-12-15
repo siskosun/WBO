@@ -7,7 +7,6 @@
       "name": "wbo-fact-continuity",
       "description": "Task-local cohort facts, deterministic set calculations, and question guard for WorkBuddy.",
       "source": "./integrations/workbuddy/fact-continuity",
-      "version": "0.1.0",
       "category": "skill"
     }
   ]
