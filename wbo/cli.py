@@ -289,6 +289,16 @@ def main(argv=None):
             return 0
     except Exception as exc:
         if args.command == "continuity":
+            if getattr(args, "continuity_command", None) == "hook":
+                message = ("WBO WorkBuddy Hook failed: " + str(exc) + "\n").encode("utf-8", "replace")
+                stream = getattr(sys.stderr, "buffer", None)
+                if stream is not None:
+                    stream.write(message)
+                    stream.flush()
+                else:
+                    sys.stderr.write(message.decode("utf-8"))
+                _emit({"continue": True})
+                return 0
             _emit({"schema_version":1,"ok":False,"status":"error","errors":[{"code":"CONTINUITY_ERROR","message":str(exc)}],"ledger_revision":None,"result":None});return 2
         if args.command == "data" or (args.command == "report" and args.report_command == "evidence-validate"):
             result = validation_error(result_base(args.manifest), "COMMAND_ERROR", exc)
