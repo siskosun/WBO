@@ -33,6 +33,26 @@ def _set(store, ledger_id, label, count):
         "set_id": set_id,
         "measure": {"type": "cardinality", "value": str(count), "unit": "account", "exactness": "exact"},
     })
+    return set_id
+
+
+def _conditional_question(store, ledger_id):
+    a = _set(store, ledger_id, "Group A", 144)
+    b = _set(store, ledger_id, "Group B", 52)
+    i = _set(store, ledger_id, "Group I", 18)
+    relation = store.add_relation(ledger_id, {
+        "relation_type": "set_equals_expression",
+        "left_set_id": i,
+        "right_expression": {"op": "intersection", "operands": [{"ref": a}, {"ref": b}]},
+    })["object"]["relation_id"]
+    guard = store.guard(ledger_id, {
+        "question_text": "How many Group B accounts are outside Group A?",
+        "target_expression": {"op": "cardinality", "set": {
+            "op": "difference", "left": {"ref": b}, "right": {"ref": a}}},
+    })
+    assert guard["decision"] == "conditional_answer"
+    assert guard["conditional_on"] == [relation]
+    return guard
 
 
 def test_user_prompt_submit_captures_only_latest_workbuddy_query(tmp_path):
