@@ -235,7 +235,7 @@ def _has_ledger_anchor(state: dict[str, Any], question: str) -> bool:
             return True
 
     count_context = re.search(
-        r"\b(?:how many|number of|count of|users?|accounts?|members?|people|persons?|cohorts?|sets?|intersection|difference|overlap|outside)\b"
+        r"\b(?:users?|accounts?|members?|people|persons?|cohorts?|sets?|intersection|difference|overlap|outside)\b"
         r"|多少|人数|用户|账号|成员|人群|群体|集合|交集|差集|名单|大于|小于|高于|低于|相差|重叠|不在|人",
         question,
         re.IGNORECASE,
