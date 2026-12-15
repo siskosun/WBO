@@ -16,6 +16,7 @@ from typing import Any
 
 from .continuity_schema import decimal_value, raw_digest
 from .continuity_store import LedgerStore
+from .continuity_sets import _name
 from .workspace import resolve_workspace
 
 CLIENT = "workbuddy"
@@ -32,7 +33,13 @@ def _continue() -> dict[str, Any]:
 
 
 def _log(message: str) -> None:
-    sys.stderr.write("WBO WorkBuddy Hook: " + message.replace("\n", " ")[:1000] + "\n")
+    payload = ("WBO WorkBuddy Hook: " + message.replace("\n", " ")[:1000] + "\n").encode("utf-8", "replace")
+    stream = getattr(sys.stderr, "buffer", None)
+    if stream is not None:
+        stream.write(payload)
+        stream.flush()
+    else:
+        sys.stderr.write(payload.decode("utf-8"))
 
 
 def _workspace(explicit: str | Path | None, payload: Mapping[str, Any]) -> Path | None:
@@ -48,37 +55,67 @@ def _workspace(explicit: str | Path | None, payload: Mapping[str, Any]) -> Path 
 
 
 def _wrapped_user_messages(prompt: str) -> list[str]:
-    """Extract WorkBuddy's line-wrapped <user_query> blocks from a joined prompt."""
-    opener = re.compile(r"(?m)^<user_query>")
-    closer = re.compile(r"</user_query>[ \t]*(?=\r?$)", re.M)
+    """Extract complete user_query blocks, ignoring known host blocks.
+
+    Any malformed/nested wrapper or unrecognized text outside wrappers makes
+    the whole capture ambiguous; callers must not fall back to an older turn.
+    """
+    token_re = re.compile(
+        r"</?(user_query|system-reminder|cb_summary|conversation_history_summary|task-notification)\b[^>]*>"
+    )
+    host_tags = {"system-reminder", "cb_summary", "conversation_history_summary", "task-notification"}
+    host_stack: list[str] = []
     messages: list[str] = []
-    position = 0
-    while True:
-        opening = opener.search(prompt, position)
-        if opening is None:
-            break
-        start = opening.end()
-        cursor = start
-        depth = 1
-        end = None
-        while depth:
-            next_open = opener.search(prompt, cursor)
-            next_close = closer.search(prompt, cursor)
-            if next_close is None:
-                break
-            if next_open is not None and next_open.start() < next_close.start():
-                depth += 1
-                cursor = next_open.end()
-            else:
-                depth -= 1
-                if depth == 0:
-                    end = next_close.start()
-                    position = next_close.end()
-                else:
-                    cursor = next_close.end()
-        if end is None:
-            break
-        messages.append(prompt[start:end])
+    query_start: int | None = None
+    cursor = 0
+
+    for match in token_re.finditer(prompt):
+        token = match.group(0)
+        tag = match.group(1)
+        closing = token.startswith("</")
+        self_closing = token.rstrip().endswith("/>")
+
+        if host_stack:
+            if tag in host_tags:
+                if closing:
+                    if host_stack[-1] != tag:
+                        return []
+                    host_stack.pop()
+                elif not self_closing:
+                    host_stack.append(tag)
+            cursor = match.end()
+            continue
+
+        if tag in host_tags:
+            if query_start is not None or prompt[cursor:match.start()].strip() or closing:
+                return []
+            if not self_closing:
+                host_stack.append(tag)
+            cursor = match.end()
+            continue
+
+        if closing:
+            if query_start is None:
+                return []
+            body = prompt[query_start:match.start()]
+            if body.startswith("\r\n"):
+                body = body[2:]
+            elif body.startswith("\n"):
+                body = body[1:]
+            if body.endswith("\r\n"):
+                body = body[:-2]
+            elif body.endswith("\n"):
+                body = body[:-1]
+            messages.append(body)
+            query_start = None
+        else:
+            if query_start is not None or prompt[cursor:match.start()].strip():
+                return []
+            query_start = match.end()
+        cursor = match.end()
+
+    if host_stack or query_start is not None or prompt[cursor:].strip():
+        return []
     return messages
 
 
@@ -92,7 +129,7 @@ def _current_user_message(payload: Mapping[str, Any]) -> str | None:
     wrapped = _wrapped_user_messages(prompt)
     if wrapped:
         return wrapped[-1]
-    if any(marker in prompt for marker in _HOST_BLOCK_MARKERS) or "<user_query>" in prompt:
+    if any(marker in prompt for marker in _HOST_BLOCK_MARKERS) or re.search(r"</?user_query\b", prompt):
         return None
     return prompt
 
@@ -139,39 +176,112 @@ def _deny_question(reason: str) -> dict[str, Any]:
     }
 
 
+def _alias_matches(alias: str, question: str) -> bool:
+    alias = alias.strip()
+    if not alias:
+        return False
+    if len(alias) > 1:
+        return alias.casefold() in question.casefold()
+    if alias.isascii() and alias.isalnum():
+        return re.search(
+            r"(?<![A-Za-z0-9_])" + re.escape(alias) + r"(?![A-Za-z0-9_])",
+            question,
+            re.IGNORECASE,
+        ) is not None
+    return alias in question
+
+
+def _unit_mentioned(unit: str, question: str) -> bool:
+    value = unit.strip().casefold()
+    if not value:
+        return False
+    if re.fullmatch(r"[a-z][a-z0-9 _-]*", value):
+        variants = {value}
+        if value.endswith("ies"):
+            variants.add(value[:-3] + "y")
+        elif value.endswith("s"):
+            variants.add(value[:-1])
+        else:
+            variants.add(value + "s")
+        lowered = question.casefold()
+        return any(
+            re.search(r"(?<![a-z0-9_])" + re.escape(item) + r"(?![a-z0-9_])", lowered)
+            for item in variants
+        )
+    return value in question.casefold()
+
+
+def _has_current_question_guard(state: dict[str, Any], question: str) -> bool:
+    question_hash = raw_digest(question)
+    consumed = set(state["consumed"])
+    return any(
+        guard.get("question_hash") == question_hash
+        and guard.get("issued_revision") == state["ledger_revision"]
+        and guard.get("decision") in ("clarify", "conditional_answer", "reconfirm")
+        and guard_id not in consumed
+        for guard_id, guard in state["guards"].items()
+    )
+
+
 def _has_ledger_anchor(state: dict[str, Any], question: str) -> bool:
-    aliases = [
-        alias
-        for group in state["sets"].values()
+    active_sets = {
+        set_id: group
+        for set_id, group in state["sets"].items()
         if group["definition_status"] != "superseded"
-        for alias in [group["label"], *group.get("aliases", [])]
-        if isinstance(alias, str) and len(alias) > 1
-    ]
-    counts = {
-        decimal_value(fact["measure"]["value"])
-        for fact in state["facts"].values()
-        if fact["measure"]["type"] == "cardinality"
-        and fact["state"] in ("active", "disputed")
     }
-    if any(alias.casefold() in question.casefold() for alias in aliases):
-        return True
+    for set_id, group in active_sets.items():
+        aliases = [group["label"], *group.get("aliases", []), _name(state, set_id)]
+        if any(isinstance(alias, str) and _alias_matches(alias, question) for alias in aliases):
+            return True
+
     count_context = re.search(
-        r"\b(?:users?|accounts?|members?|people|cohorts?|sets?|intersection|difference|overlap|outside)\b"
-        r"|多少|人数|用户|账号|成员|人群|群体|集合|交集|差集|名单|大于|小于|高于|低于|相差|重叠|不在",
+        r"\b(?:how many|number of|count of|users?|accounts?|members?|people|persons?|cohorts?|sets?|intersection|difference|overlap|outside)\b"
+        r"|多少|人数|用户|账号|成员|人群|群体|集合|交集|差集|名单|大于|小于|高于|低于|相差|重叠|不在|人",
         question,
         re.IGNORECASE,
+    ) is not None
+    number_tokens = re.findall(
+        r"(?<![0-9.,])[+-]?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+)|[0-9]+)(?:\.[0-9]+)?(?![0-9.,])",
+        question,
     )
-    if not count_context:
+    if not number_tokens:
         return False
-    numbers = re.findall(r"(?<![\d.])[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?![\d.])", question)
-    return any(decimal_value(token) in counts for token in numbers if len(token) <= 100)
+    numeric_values = set()
+    for token in number_tokens:
+        if len(token) <= 100:
+            try:
+                numeric_values.add(decimal_value(token.replace(",", "")))
+            except ValueError:
+                continue
+    if not numeric_values:
+        return False
+
+    for fact in state["facts"].values():
+        measure = fact.get("measure", {})
+        if (
+            fact.get("set_id") not in active_sets
+            or measure.get("type") != "cardinality"
+            or fact.get("state") not in ("active", "disputed")
+        ):
+            continue
+        try:
+            count = decimal_value(measure["value"])
+        except (KeyError, ValueError):
+            continue
+        if count in numeric_values and (
+            count_context or _unit_mentioned(str(measure.get("unit", "")), question)
+        ):
+            return True
+    return False
 
 
 def _question_anchor_text(question: Mapping[str, Any]) -> str:
     parts = [question.get("question", ""), question.get("header", "")]
-    for option in question.get("options", []):
-        if isinstance(option, dict):
-            parts.extend((option.get("label", ""), option.get("description", "")))
+    options = question.get("options")
+    if isinstance(options, list):
+        for option in options:
+            if isinstance(option, dict):
+                parts.extend((option.get("label", ""), option.get("description", "")))
     return "\n".join(part for part in parts if isinstance(part, str))
 
 
@@ -182,13 +292,20 @@ def _pre_tool_use(store: LedgerStore, ledger_id: str, session: str, payload: Map
     questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
     if not isinstance(questions, list) or not questions:
         return _deny_question("AskUserQuestion did not contain a valid questions list.")
+    if any(
+        not isinstance(question, dict)
+        or not isinstance(question.get("question"), str)
+        or not question["question"].strip()
+        for question in questions
+    ):
+        return _deny_question("AskUserQuestion contains a malformed or empty question.")
+
     try:
         state = store.show(ledger_id)
         anchored = [
             question for question in questions
-            if isinstance(question, dict)
-            and isinstance(question.get("question"), str)
-            and _has_ledger_anchor(state, _question_anchor_text(question))
+            if _has_current_question_guard(state, question["question"])
+            or _has_ledger_anchor(state, _question_anchor_text(question))
         ]
         if not anchored:
             return _continue()
@@ -226,27 +343,36 @@ def _post_question_call_id(
     payload: Mapping[str, Any],
     state: dict[str, Any],
     question: str,
+    session: str,
 ) -> str | None:
     explicit = payload.get("tool_use_id")
     if isinstance(explicit, str) and explicit:
         return explicit
     digest = raw_digest(question)
-    matches = [
-        guard for guard in state["guards"].values()
-        if guard.get("question_hash") == digest
-        and guard.get("decision") == "conditional_answer"
-        and guard.get("relation_ids")
-        and guard["guard_id"] in state["consumed"]
-        and isinstance(guard.get("consumption", {}).get("tool_use_id"), str)
-    ]
-    if len(matches) == 1:
-        return matches[0]["consumption"]["tool_use_id"]
-    return None
+    expected_binding = LedgerStore._binding(CLIENT, session, "default")
+    matches = []
+    for guard in state["guards"].values():
+        consumption = guard.get("consumption")
+        relation_ids = guard.get("relation_ids")
+        if (
+            guard.get("question_hash") == digest
+            and guard.get("decision") == "conditional_answer"
+            and isinstance(relation_ids, list)
+            and len(relation_ids) == 1
+            and guard["guard_id"] in state["consumed"]
+            and isinstance(consumption, dict)
+            and consumption.get("consumed_revision") == state["ledger_revision"]
+            and consumption.get("binding") == expected_binding
+            and isinstance(consumption.get("tool_use_id"), str)
+        ):
+            matches.append(consumption["tool_use_id"])
+    return matches[0] if len(matches) == 1 else None
 
 
 def _post_tool_use(
     store: LedgerStore,
     ledger_id: str,
+    session: str,
     payload: Mapping[str, Any],
     *,
     confirm_tool_answers: bool,
@@ -269,14 +395,17 @@ def _post_tool_use(
     for question in questions:
         if not isinstance(question, dict) or not isinstance(question.get("question"), str):
             continue
-        call_id = _post_question_call_id(payload, state, question["question"])
+        options = question.get("options")
+        if not isinstance(options, list):
+            continue
+        call_id = _post_question_call_id(payload, state, question["question"], session)
         if call_id is None:
-            _log("PostToolUse did not match one consumed Question Guard credential; automatic relation confirmation was skipped.")
+            _log("PostToolUse did not match one current consumed Question Guard credential; automatic relation confirmation was skipped.")
             continue
         answer = answers.get(question["question"])
         labels = [
             option.get("label")
-            for option in question.get("options", [])
+            for option in options
             if isinstance(option, dict) and isinstance(option.get("label"), str)
         ]
         if isinstance(answer, str) and answer in labels:
@@ -299,7 +428,7 @@ def handle_payload(payload: Any, explicit_workspace: str | Path | None = None) -
         return _continue()
     event = payload.get("hook_event_name")
     session = payload.get("session_id")
-    if not isinstance(event, str) or not isinstance(session, str) or not session:
+    if not isinstance(event, str) or not isinstance(session, str) or not session.strip():
         return _continue()
     workspace = _workspace(explicit_workspace, payload)
     if workspace is None:
@@ -307,11 +436,11 @@ def handle_payload(payload: Any, explicit_workspace: str | Path | None = None) -
 
     enabled = False
     try:
-        store = LedgerStore(workspace)
-        config = store.config()
+        config = LedgerStore.read_config(workspace)
         enabled = config["enabled"]
         if not enabled:
             return _continue()
+        store = LedgerStore(workspace)
 
         if event in ("SessionStart", "UserPromptSubmit"):
             state = store.start("WorkBuddy session", CLIENT, session)
@@ -334,6 +463,7 @@ def handle_payload(payload: Any, explicit_workspace: str | Path | None = None) -
             return _post_tool_use(
                 store,
                 ledger_id,
+                session,
                 payload,
                 confirm_tool_answers=config["confirm_tool_answers"],
             )
@@ -361,8 +491,19 @@ def handle_payload(payload: Any, explicit_workspace: str | Path | None = None) -
 
 def run_from_stdin(explicit_workspace: str | Path | None = None) -> dict[str, Any]:
     try:
-        payload = json.load(sys.stdin)
+        stream = getattr(sys.stdin, "buffer", None)
+        if stream is None:
+            payload = json.load(sys.stdin)
+        else:
+            raw = stream.read()
+            if isinstance(raw, bytes):
+                raw = raw.decode("utf-8-sig")
+            elif isinstance(raw, bytearray):
+                raw = bytes(raw).decode("utf-8-sig")
+            if not isinstance(raw, str):
+                raise ValueError("Hook stdin must be UTF-8 JSON text")
+            payload = json.loads(raw)
     except Exception as exc:
-        _log("invalid hook input: " + str(exc))
+        _log("invalid UTF-8 Hook input: " + str(exc))
         return _continue()
     return handle_payload(payload, explicit_workspace)
