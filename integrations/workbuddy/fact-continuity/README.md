@@ -52,7 +52,7 @@ If the WBO executable is not on PATH, set `WBO_EXECUTABLE` to its absolute path 
 
 ## Optional structured-question guard
 
-The plugin-level Hook intentionally registers only `UserPromptSubmit`, the event exercised by the public WorkBuddy Desktop plugin example. To also guard structured `AskUserQuestion` calls, merge `examples/settings.extensions.example.json` into `~/.workbuddy/settings.json`; do not replace the existing settings or other Hook entries.
+The plugin-level Hook intentionally registers only `UserPromptSubmit`, the event exercised by the public WorkBuddy Desktop plugin example. To also guard structured `AskUserQuestion` calls, merge `examples/settings.extensions.example.json` into the active WorkBuddy user settings file; do not replace existing settings or other Hook entries. The common desktop path is `~/.workbuddy/settings.json`; WorkBuddy AI / Global builds may use `~/.workbuddy-ai/settings.json`, and `WORKBUDDY_CONFIG_DIR` can override the directory. Confirm the directory used by the installed build before editing; do not create a second settings file.
 
 The optional settings add:
 
