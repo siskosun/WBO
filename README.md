@@ -4,7 +4,7 @@ WBO 0.5.2 is a local-first workspace for retaining work knowledge, reusable Agen
 
 ## Quick start
 
-[中文 Agent 使用说明](docs/usage-zh-CN.md) gives copyable prompts for setup, source extraction, reports, and department plugins. For the combined context and organizational-learning workflow, see the [组织知识与学习插件安装与使用说明](examples/plugins/organizational-learning/README.md). For multi-turn cohort and numeric reasoning, see the [事实连续性与提问防错使用说明](templates/continuity/README.md).
+[中文 Agent 使用说明](docs/usage-zh-CN.md) gives copyable prompts for setup, source extraction, reports, and department plugins. For the combined context and organizational-learning workflow, see the [组织知识与学习插件安装与使用说明](examples/plugins/organizational-learning/README.md).
 
 Requirements: Python 3.10+ and Git.
 

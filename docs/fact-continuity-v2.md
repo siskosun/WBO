@@ -1,7 +1,5 @@
 # Fact continuity v2
 
-面向使用者的操作说明见 [事实连续性与提问防错使用说明](../templates/continuity/README.md)；面向 Agent 的操作规则见 [agent-guide.md](../templates/continuity/agent-guide.md)。
-
 Base: WBO 0.5.2, 0cf1828. Local, task-scoped evidence and verification, not an Agent runtime.
 
 ## Core contract
