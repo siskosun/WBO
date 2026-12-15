@@ -23,13 +23,19 @@ def test_workbuddy_marketplace_and_plugin_manifests_are_wired():
     assert manifest["hooks"] == "./hooks/hooks.json"
 
     hook_config = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))
-    assert set(hook_config["hooks"]) == {"UserPromptSubmit"}
-    command = hook_config["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
-    assert "CODEBUDDY_PLUGIN_ROOT" in command
-    assert "workbuddy-hook.mjs" in command
-
-    extension = json.loads((PLUGIN / "examples" / "settings.extensions.example.json").read_text(encoding="utf-8"))
-    assert set(extension["hooks"]) == {"PreToolUse", "PostToolUse"}
+    assert set(hook_config["hooks"]) == {"UserPromptSubmit", "PreToolUse", "PostToolUse"}
+    for event in ("UserPromptSubmit", "PreToolUse", "PostToolUse"):
+        assert len(hook_config["hooks"][event]) == 1
+        entry = hook_config["hooks"][event][0]
+        if event == "UserPromptSubmit":
+            assert "matcher" not in entry
+        else:
+            assert entry["matcher"] == "AskUserQuestion"
+        assert len(entry["hooks"]) == 1
+        command = entry["hooks"][0]["command"]
+        assert "CODEBUDDY_PLUGIN_ROOT" in command
+        assert "workbuddy-hook.mjs" in command
+    assert not (PLUGIN / "examples" / "settings.extensions.example.json").exists()
     assert (PLUGIN / "skills" / "wbo-fact-continuity" / "SKILL.md").is_file()
     assert (PLUGIN / "README.md").is_file()
 
