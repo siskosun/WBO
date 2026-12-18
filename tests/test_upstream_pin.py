@@ -22,3 +22,8 @@ def test_package_and_project_versions_match():
     readme=(root/"README.md").read_text(encoding="utf-8")
     readme_match=re.search(r"\bWBO ([0-9]+(?:\.[0-9]+)+) is a local-first workspace\b",readme)
     assert readme_match and __version__==readme_match.group(1)
+    from wbo import __edition__
+    import sys
+    assert __edition__ in readme
+    banner = subprocess.check_output([sys.executable, "-m", "wbo", "--version"], cwd=root, text=True)
+    assert banner.strip() == f"WBO {__version__} ({__edition__})"

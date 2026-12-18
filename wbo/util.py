@@ -39,14 +39,25 @@ def safe_path(root,value):
     return candidate
 
 @contextmanager
-def file_lock(key,timeout=30):
-    path=Path(str(key)+".lock");path.parent.mkdir(parents=True,exist_ok=True)
+def file_lock(key,timeout=30,*,read_only=False):
+    path=Path(str(key)+".lock")
+    if not read_only:
+        path.parent.mkdir(parents=True,exist_ok=True)
     if path.is_symlink():raise ValueError("Unsafe lock path")
-    with path.open("a+b") as f:
+    if read_only and not path.exists():
+        # Restored backups can omit lock files. Every writer creates this
+        # persistent file before changing data. Discard a racing snapshot.
+        try:
+            yield
+        finally:
+            if path.exists() or path.is_symlink():
+                raise ValueError("Ledger lock appeared during read; retry")
+        return
+    with path.open("rb" if read_only else "a+b") as f:
         start=time.monotonic()
         if os.name=="nt":
             import msvcrt
-            if f.seek(0,os.SEEK_END)==0:f.write(b"\0");f.flush()
+            if not read_only and f.seek(0,os.SEEK_END)==0:f.write(b"\0");f.flush()
             while True:
                 try:f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1);break
                 except OSError:

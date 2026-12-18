@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.0 — Drool-Proof Edition
+
+- Add task-local fact ledgers, scoped briefs, revision history and evidence-backed calculations. Read past publications by revision while keeping superseded inputs out of current answers.
+- Add WorkBuddy integration, optional account and threshold checks, and examples for answering structured business questions.
+- Invalidate old question credentials on unreadable submissions, check pinned raw files and reduce false interruptions for unrelated questions.
+- Keep routine context compact and verify the selected session without replaying every archived ledger.
+
 - Share tabular source loading and report text extraction between validators while preserving numeric and action-artifact behavior.
 - Add source-version-pinned declarative data quality rules and query-file receipts; execution metadata remains Agent-reported.
 - Add report evidence manifests linking visible conclusions to passing numeric checks, registered source locators or pinned wiki claims.

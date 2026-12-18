@@ -255,7 +255,8 @@ def test_hook_registration_json_and_script_parse():
     from pathlib import Path
     root=Path(__file__).resolve().parents[1]
     settings=json.loads((root/"templates/hooks/claude-continuity-settings.example.json").read_text(encoding="utf-8"))
-    assert {"SessionStart","UserPromptSubmit","PreToolUse","PostToolUse","MessageDisplay","Stop"} <= set(settings["hooks"])
+    assert {"SessionStart","UserPromptSubmit","PreToolUse","PostToolUse","Stop"} <= set(settings["hooks"])
+    assert "MessageDisplay" not in settings["hooks"]
     ast.parse((root/"templates/hooks/claude_continuity.py").read_text(encoding="utf-8"))
 
 
@@ -335,20 +336,21 @@ def test_claude_hook_session_question_display_and_stop(tmp_path, monkeypatch, ca
     display=invoke({"hook_event_name":"MessageDisplay","session_id":session,"cwd":str(ws),
         "message_id":"0123456789abcdef0123456789abcdef","index":0,"final":True,
         "delta":"Cohort A has 145 accounts."})
-    assert "display suppressed" in display["hookSpecificOutput"]["displayContent"]
+    assert display is None
 
     stopped=invoke({"hook_event_name":"Stop","session_id":session,"cwd":str(ws),
         "stop_hook_active":False,"last_assistant_message":"Cohort A has 145 accounts."})
-    assert stopped["decision"]=="block"
+    assert stopped is None
+    assert "mismatch" in (store.root / ledger / "checks.jsonl").read_text(encoding="utf8")
 
 
-def test_guard_detects_numeric_anchors_omitted_from_target(ledger):
+def test_guard_requests_a_name_without_guessing_the_cohort(ledger):
     store,lid=ledger
     a,b,i,fa,fb,fi,r,req=example(store,lid)
     req["question_text"]="Is the 18-person group the intersection of the 52 and 144 groups?"
     result=store.guard(lid,req)
     assert result["decision"]=="target_mapping_required"
-    assert result["candidate_set_ids"]==[i]
+    assert result["candidate_set_ids"]==[] and result["code"]=="name_the_cohort"
 
 
 def test_tool_answer_auto_confirmation_is_opt_in(tmp_path):
@@ -440,13 +442,15 @@ def test_negated_prose_does_not_promote_fact(ledger):
         "evidence_refs":[{"kind":"session_message","message_id":m["message_id"],"quote":prompt,"message_text":prompt}]})
     assert result["object"]["assertion_status"]=="unverified"
 
-def test_numeric_anchor_handles_trailing_zero_and_duplicate_count(ledger):
+def test_duplicate_numeric_values_are_not_set_identifiers(ledger):
     store,lid=ledger
     a,_=group(store,lid,"Group A",100)
     b,_=group(store,lid,"Group B",20)
     c,_=group(store,lid,"Group C",100)
     r=store.guard(lid,{"question_text":"Is the 100.0 count relevant?","target_expression":{"op":"cardinality","set":{"ref":b}}})
-    assert r["decision"]=="ambiguous_mapping" and set(r["candidate_set_ids"])=={a,c}
+    assert r["decision"]=="answer" and r["result"]["value"]=="20"
+    names = store.guard(lid, {"question_text":"Group A and Group C", "target_expression":{"op":"cardinality","set":{"ref":b}}})
+    assert names["decision"]=="ambiguous_mapping" and set(names["candidate_set_ids"])=={a,c}
     r=store.guard(lid,{"question_text":"Group A has 100 accounts?","target_expression":{"op":"cardinality","set":{"ref":a}}})
     assert r["decision"]=="answer"
 

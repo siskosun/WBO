@@ -54,7 +54,7 @@ If the WBO executable is not on PATH, set `WBO_EXECUTABLE` to its absolute execu
 
 The plugin registers `PreToolUse` and `PostToolUse` directly. `PreToolUse` automatically checks structured `AskUserQuestion` calls after installation; no user settings merge is required.
 
-`PreToolUse` matches only the exact `AskUserQuestion` tool name. It denies a known-set or known-count question unless the exact current Question Guard clarification consumes a valid one-use credential. The denial applies to the tool call, not the whole Agent turn.
+`PreToolUse` matches only the exact `AskUserQuestion` tool name. It denies a question naming a registered set or explicitly referring to a numbered cohort when counts exist unless the exact current Question Guard clarification consumes a valid one-use credential. The denial applies to the tool call, not the whole Agent turn.
 
 `PostToolUse` relation confirmation remains off by default. The public Hook reference does not specify the answer shape for `AskUserQuestion`; WBO therefore reads only `tool_response.answers` and deliberately ignores `tool_input.answers`, which may be model-supplied. Keep `confirm_tool_answers: false` until a real WorkBuddy run verifies that the response answer map represents the user's actual selection.
 
@@ -62,7 +62,7 @@ The guard does not intercept ordinary natural-language questions typed directly 
 
 ## WorkBuddy-specific limits
 
-- WorkBuddy's documented `Stop` payload contains session metadata and `stop_hook_active`, but not `last_assistant_message`. WBO checks a final answer only if a future host payload supplies that field; this plugin does not register a Stop Hook and does not claim final-answer checking on current WorkBuddy payloads.
+- The adapter does not run a final-answer numeric check or register a Stop hook.
 - `PreCompact` is not required: WBO updates `brief.md` atomically whenever the ledger changes (write-through snapshot).
 - WorkBuddy has no `MessageDisplay` event in the documented Hook set, so WBO cannot suppress a wrong number before it is displayed.
 - WorkBuddy's `UserPromptSubmit` payload can contain a joined prompt. The adapter captures only the last recognized `<user_query>` wrapper. If it cannot distinguish the current query from injected/older context, it skips message capture rather than hashing a transcript as one user message.

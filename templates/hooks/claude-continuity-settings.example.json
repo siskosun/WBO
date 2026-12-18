@@ -59,20 +59,6 @@
         ]
       }
     ],
-    "MessageDisplay": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python",
-            "args": [
-              "${CLAUDE_PROJECT_DIR}/.claude/hooks/claude_continuity.py"
-            ],
-            "timeout": 8
-          }
-        ]
-      }
-    ],
     "Stop": [
       {
         "hooks": [

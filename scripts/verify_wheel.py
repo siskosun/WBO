@@ -41,6 +41,12 @@ def main(wheel_directory):
         "wbo/_resources/templates/continuity/README.md",
         "wbo/_resources/templates/continuity/workbuddy.md",
         "wbo/continuity_workbuddy.py",
+        "wbo/continuity_views.py",
+        "wbo/continuity_anchors.py",
+        "wbo/continuity_language.py",
+        "wbo/continuity_targets.py",
+        "wbo/continuity_store.py",
+        "wbo/continuity_cli.py",
         "wbo/_resources/examples/campaign-planning-workflow.yaml",
         "wbo/_resources/vendor/knowledge-compiler/scripts/vault_lint.py",
         "wbo/_resources/vendor/knowledge-compiler/scripts/vault_query.py",
@@ -185,6 +191,14 @@ def main(wheel_directory):
             if completed.returncode:
                 raise RuntimeError(f"Wheel smoke failed: {command}: {completed.stdout}\n{completed.stderr}")
             return json.loads(completed.stdout)
+
+        for action in ("brief", "history", "calculate", "target-check", "threshold-check"):
+            subprocess.run([sys.executable, "-m", "wbo", "continuity", action, "--help"],
+                           cwd=root, env=env, check=True, capture_output=True)
+        ledger = call_wbo("continuity", "start", "--task", "wheel", "--session-id", "wheel")
+        lid = ledger["result"]["ledger_id"]
+        for action in ("brief", "history"):
+            assert call_wbo("continuity", action, "--ledger-id", lid)["ok"]
 
         def write_manifest(relative, obj):
             target = workspace / relative

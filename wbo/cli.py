@@ -1,7 +1,7 @@
 from __future__ import annotations
 import argparse,json,sys
 from pathlib import Path
-from . import __version__
+from . import __edition__, __version__
 from .assets import _tree_hashes,skill_update,detect_skill_targets,export_skills
 from .filesystem import is_platform_metadata
 from .guide import render_guide
@@ -39,7 +39,7 @@ from . import continuity_cli
 
 def _parser():
     parser=argparse.ArgumentParser(prog="wbo",description="Wanba Business OS local workspace tools")
-    parser.add_argument("--version",action="version",version=f"WBO {__version__}")
+    parser.add_argument("--version",action="version",version=f"WBO {__version__} ({__edition__})")
     commands=parser.add_subparsers(dest="command",required=True)
     item=commands.add_parser("init");item.add_argument("path");item.add_argument("--name");item.add_argument("--obsidian",action="store_true")
     guide = commands.add_parser("guide", help="Show a read-only guide to the current workspace")
@@ -51,6 +51,9 @@ def _parser():
     commands.choices["validate"].add_argument("--check-secrets",action="store_true")
     commands.choices["validate"].add_argument("--deep",action="store_true")
     item=commands.add_parser("search");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--top",type=int,default=10);item.add_argument("--scope",choices=("all","wiki","raw","skills","workflows","templates","outputs"),default="all")
+    item.add_argument("--view",choices=("current","history","all"),help="Current by default for all planes; scoped searches default to all versions")
+    item.add_argument("--source-id")
+    item.add_argument("--version")
     item=commands.add_parser("ingest");item.add_argument("source",nargs="?");item.add_argument("-w","--workspace");item.add_argument("--force",action="store_true");item.add_argument("--max-rows",type=int);item.add_argument("--pending",action="store_true");item.add_argument("--historical",action="store_true");item.add_argument("--timeout",type=int,default=300);item.add_argument("--version-of")
     item=commands.add_parser("query");item.add_argument("query");item.add_argument("-w","--workspace");item.add_argument("--limit",type=int,default=10);item.add_argument("--include-raw",action="store_true")
     item=commands.add_parser("lint");item.add_argument("-w","--workspace");item.add_argument("--strict",action="store_true");item.add_argument("--strict-drift",action="store_true")
@@ -171,7 +174,7 @@ def main(argv=None):
             _emit(list_reviews(workspace) if args.review_command=="list" else resolve_review(workspace,args.note,args.source_id,args.disposition,args.actor));return 0
         if args.command=="note":
             _emit(create_note(workspace,args.title,args.note_type,args.source,args.description,args.tag));return 0
-        if args.command=="search":_emit(search_workspace(workspace,args.query,args.top,args.scope));return 0
+        if args.command=="search":_emit(search_workspace(workspace,args.query,args.top,args.scope,view=args.view,source_id=args.source_id,version=args.version));return 0
         if args.command=="query":
             command=[args.query,"--vault",str(workspace),"--limit",str(args.limit),"--json"]
             if args.include_raw:command.append("--include-raw")

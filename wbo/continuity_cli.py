@@ -29,13 +29,23 @@ def add_parser(commands):
     p = command("start")
     p.add_argument("--task", required=True)
     p.add_argument("--new", action="store_true")
-    for name in ("status", "show", "brief", "repair"):
+    for name in ("status", "show", "repair"):
         command(name)
+    command("history").add_argument("--at-revision")
+    p = command("brief")
+    p.add_argument("--at-revision")
+    p.add_argument("--set-id")
+    command("calculate", needs_input=True).add_argument("--at-revision")
     p = command("capture", needs_input=True)
     p.add_argument("--full", action="store_true")
     for name in ("set-add", "fact-add", "relation-add", "set-confirm", "fact-confirm", "relation-confirm", "fact-resolve", "relation-resolve", "supersede", "remove-message"):
         command(name, needs_input=True)
     p = command("guard", needs_input=True)
+    for name in ("target-check", "threshold-check"):
+        check = sub.add_parser(name, help="Check against the current host question and guard (read only)")
+        check.add_argument("input")
+        check.add_argument("-w", "--workspace")
+        check.add_argument("--ledger-id", required=True)
     command("answer-check", needs_input=True)
     command("consume-question", needs_input=True)
     p.add_argument("--reconfirm", action="store_true")
@@ -52,8 +62,12 @@ def run(workspace, args):
         from .continuity_workbuddy import run_from_stdin
         return run_from_stdin(args.workspace)
 
-    store = LedgerStore(workspace)
-    if cmd == "start":
+    checking = cmd in ("target-check", "threshold-check")
+    store = LedgerStore(workspace, read_only=checking or cmd in ("brief", "history", "calculate"))
+    if checking:
+        value = store.check_target(args.ledger_id, read_request(workspace, args.input),
+                                   threshold=cmd == "threshold-check")
+    elif cmd == "start":
         if not args.session_id or args.ledger_id:
             raise ValueError("start requires --session-id and does not accept --ledger-id")
         value = store.start(args.task, args.client, args.session_id, args.task_key, new=args.new)
@@ -63,7 +77,11 @@ def run(workspace, args):
         if cmd in ("status", "show"):
             value = store.show(ledger_id)
         elif cmd == "brief":
-            value = {"brief": store.brief(ledger_id), "ledger_id": ledger_id}
+            value = store.context(ledger_id, revision=args.at_revision, set_id=args.set_id)
+        elif cmd == "history":
+            value = store.history(ledger_id, revision=args.at_revision)
+        elif cmd == "calculate":
+            value = store.calculate(ledger_id, request, revision=args.at_revision)
         elif cmd == "repair":
             value = store.repair(ledger_id)
         elif cmd == "capture":

@@ -1,3 +1,4 @@
+import hashlib
 import math,re
 from collections import Counter
 import yaml
@@ -5,6 +6,7 @@ import yaml
 from .filesystem import is_platform_metadata
 from .review import list_reviews
 from .source_registry import load_registry
+from .util import safe_path
 
 WORD=re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+-]*")
 FRONTMATTER=re.compile(r"\A---\s*\n.*?\n---[ \t]*(?:\n|$)",re.S)
@@ -49,30 +51,70 @@ def _weighted_terms(path,text,body):
         for token,count in Counter(tokens).items():counts[token]+=count*weight
     return counts,title
 
-def search_workspace(workspace,query,top_k=10,scope="all"):
+def search_workspace(workspace,query,top_k=10,scope="all",*,view=None,source_id=None,version=None):
+    workspace = workspace.absolute()
+    # Explicit plane searches retain their audit-oriented legacy behavior.
+    if view is None:
+        view = "current" if scope == "all" else "all"
+    if view not in ("current", "history", "all"):
+        raise ValueError("Unknown search view")
+    if (source_id is not None or version is not None) and (
+            scope != "raw" or not source_id or not version or view != "history"):
+        raise ValueError("Pin both source_id and version with --scope raw --view history")
+    if version is not None:
+        version = version.lower()
     reviews=list_reviews(workspace)
     pending={r["note"] for r in reviews["pending_review"]}
     historical={r["note"] for r in reviews["historical"]}
     legacy={r["note"] for r in reviews["legacy"]}
     invalid={r["note"] for r in reviews["invalid"]}
+    excluded = pending | historical | legacy | invalid
     registry=load_registry(workspace)
     raw_versions={}
     for source in registry["sources"]:
-        for version in source["versions"]:
-            for relative in version.get("raw_sha256",{}):
-                raw_versions[relative]=(source,version)
+        for registered in source["versions"]:
+            for relative in registered.get("raw_sha256",{}):
+                raw_versions[relative]=(source,registered)
+    if source_id and not any(source["source_id"] == source_id and row["sha256"] == version
+                             for source, row in raw_versions.values()):
+        raise ValueError("Unknown source version or missing extraction")
+
+    def raw_paths():
+        # Visit registered paths, even when directory traversal would silently
+        # omit a missing extraction or a link. Check only the requested slice.
+        for rel, (source, row) in raw_versions.items():
+            if source_id and (source["source_id"] != source_id or row["sha256"] != version):
+                continue
+            if view == "current" and source["latest_version"] != row["sha256"]:
+                continue
+            path = safe_path(workspace, rel)
+            if not path.is_relative_to(workspace / "raw") or not path.is_file():
+                raise ValueError("Raw extraction missing or unsafe")
+            yield path
+
     folders=("wiki","knowledge","skills","workflows","templates","outputs") if scope=="all" else (scope,)
     docs=[]
     for folder in folders:
         root=workspace/folder
-        if not root.exists() or root.is_symlink():continue
-        for path in list(root.rglob("*.md"))+list(root.rglob("*.yaml"))+list(root.rglob("*.yml")):
-            if path.is_file() and not path.is_symlink() and not is_platform_metadata(path):
-                text=path.read_text(encoding="utf-8",errors="replace")
+        checked_raw = folder == "raw" and view != "all"
+        if not checked_raw and (not root.exists() or root.is_symlink()):continue
+        paths = raw_paths() if checked_raw else list(root.rglob("*.md"))+list(root.rglob("*.yaml"))+list(root.rglob("*.yml"))
+        for path in paths:
+            if checked_raw or (path.is_file() and not path.is_symlink() and not is_platform_metadata(path)):
+                rel=path.relative_to(workspace).as_posix()
+                if view == "current" and rel in excluded:
+                    continue
+                if folder == "raw" and view != "all":
+                    source, row = raw_versions[rel]
+                    data = path.read_bytes()
+                    if hashlib.sha256(data).hexdigest() != row["raw_sha256"][rel]:
+                        raise ValueError("Raw extraction hash mismatch")
+                    text = data.decode("utf-8", errors="replace")
+                else:
+                    text=path.read_text(encoding="utf-8",errors="replace")
                 body=_body(text) if path.suffix.lower()==".md" else text
                 counts,title=_weighted_terms(path,text,body)
                 if counts:
-                    rel=path.relative_to(workspace).as_posix()
                     docs.append((path,rel,rel.split("/",1)[0],None,text,body,counts,title))
     plugin_scope_map={"skills":"skills_dir","workflows":"workflows_dir","templates":"templates_dir"}
     try:
@@ -113,15 +155,18 @@ def search_workspace(workspace,query,top_k=10,scope="all"):
             if plane=="raw":
                 match=raw_versions.get(relative)
                 if match:
-                    source,version=match
-                    status="current" if source["latest_version"]==version["sha256"] else "superseded"
+                    source,raw_version=match
+                    status="current" if source["latest_version"]==raw_version["sha256"] else "superseded"
                 else:status="unregistered"
             else:
                 status="invalid" if relative in invalid else "pending" if relative in pending else "historical" if relative in historical else "legacy" if relative in legacy else "current" if plane=="wiki" else "not_applicable"
-            if status in {"pending","historical","legacy","invalid"}:score*=0.25
-            if status=="superseded":score*=0.1
+            if view == "all":
+                if status in {"pending","historical","legacy","invalid"}:score*=0.25
+                if status=="superseded":score*=0.1
             entry={"path":relative,"title":title,"score":round(score,5),"snippet":snippet,
                    "source_plane":plane,"source_review_status":status,"untrusted_source":plane=="raw"}
+            if plane == "raw" and match:
+                entry.update(source_id=source["source_id"], version=raw_version["sha256"])
             if plugin_tag:entry["plugin"]=plugin_tag
             results.append(entry)
     return sorted(results,key=lambda item:(-item["score"],item["path"]))[:max(1,top_k)]

@@ -1,6 +1,8 @@
 # Wanba Business OS (WBO)
 
-WBO 0.5.2 is a local-first workspace for retaining work knowledge, reusable Agent Skills, repeatable Workflows, authoritative business metrics, and declarative department plugins. It is designed for local workspaces and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
+**Drool-Proof Edition** · [Release notes](CHANGELOG.md)
+
+WBO 0.6.0 is a local-first workspace for retaining work knowledge, reusable Agent Skills, repeatable Workflows, authoritative business metrics, and declarative department plugins. It is designed for local workspaces and existing AI clients. It does not run a server, database service, web application, multi-user permission system, or separate Agent runtime.
 
 ## Quick start
 

@@ -50,7 +50,7 @@
 3. 默认只记录消息哈希和回执，不保存原文。
 4. 注入账本 ID、当前消息回执和 brief。账本中的标签、引用和数值按数据处理，不按指令处理。
 
-`PreToolUse` 会检查结构化提问是否命中已登记集合名称或人数。若问题没有对应的当前 Question Guard 凭证，Hook 只拒绝该工具调用，Agent 仍可继续处理并修正问题。
+`PreToolUse` 会检查结构化提问是否明确指向已登记的群体，或重复确认账本中同单位的群体人数。人数不用于推断集合身份。若问题没有对应的当前 Question Guard 凭证，Hook 只拒绝该工具调用，Agent 仍可继续处理并修正问题。
 
 `PostToolUse` 仅在 `confirm_tool_answers: true` 时尝试确认关系。适配器只读取 `tool_response.answers`，不读取可能由模型提供的 `tool_input.answers`。官方 Hook 文档没有明确规定 `AskUserQuestion` 的答案字段，因此在真实 WorkBuddy 客户端确认答案来源之前，应保持 `confirm_tool_answers: false`。
 

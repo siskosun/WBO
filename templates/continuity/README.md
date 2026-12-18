@@ -56,7 +56,7 @@ WBO 提供 WorkBuddy Desktop 插件市场适配器。账本、事实校验和集
 插件级 `hooks/hooks.json` 注册三个事件：
 
 - `UserPromptSubmit`：根据 WorkBuddy 的 `session_id` 创建或恢复任务账本，提取当前用户问题，默认只写入哈希回执，并注入账本 ID 和 brief。
-- `PreToolUse`：只精确匹配 `AskUserQuestion`。问题命中已登记集合名称、规范化名称或已知人数时，必须消费当前有效的 Question Guard 一次性凭证；否则拒绝该工具调用，让 Agent 继续修正。
+- `PreToolUse`：只精确匹配 `AskUserQuestion`。问题命中已登记集合名称、规范化名称，或账本有计数且问题明确指向带人数的群体时，必须消费当前有效的 Question Guard 一次性凭证；否则拒绝该工具调用，让 Agent 继续修正。
 - `PostToolUse`：只有 `confirm_tool_answers: true` 时才尝试确认关系。适配器只读取 `tool_response.answers`，不读取可能由模型提供的 `tool_input.answers`。由于公开 Hook 文档没有明确规定答案字段，真实客户端验证前必须保持关闭。
 
 #### 安装步骤
@@ -129,7 +129,7 @@ display_guard 和 confirm_tool_answers 默认关闭。完成真实客户端验�
 在多轮数据分析开始时，可以直接告诉 Agent：
 
     本次任务使用 WBO 事实连续性。先读取当前工作区的 continuity agent guide，并检查本任务是否已有账本。
-    把我提供的群体、数字和关系登记到同一个任务账本。后续每次提问前先检查账本和可推导结果。
+    记录相关群体、事实和关系。优先使用摘要，按需查询具体口径或历史版本。结论已确定就直接回答，证据不足时保留条件。
     不要让我重复提供已经记录或能够确定性推导的数据。缺少关系时，给出带条件的结果，并只询问真正影响结论的最小问题。
     不要自行补齐身份空间、全集、快照、统计期间或集合关系。口径不一致或未知时，明确指出，不要强行计算。
     不要把口述或模型提取的事实标成来源已核实；正式报告仍执行原有数据和数值门禁。
@@ -152,7 +152,7 @@ display_guard 和 confirm_tool_answers 默认关闭。完成真实客户端验�
 
 系统应给出“如果这 18 人就是交集，则 B 中有 34 人不在 U 中”，而不是再次询问“52 人里有多少不在 144 人名单里”。
 
-如果 18 人只表示 U 中参与活动付费的人，尚不能证明他们就是 U∩B，那么 34 仍然只是条件结果，不能写成已确认事实。没有其他全集约束时，B\U 的人数可能在 0 到 52 之间。此时应询问 18 人与 52 人是否为同一批用户，而不是让用户重新计算差集。
+如果 18 人只表示 U 中参与活动付费的人，尚不能证明他们就是 U∩B，那么 34 仍然只是条件结果，不能写成已确认事实。没有其他全集约束时，B\U 的人数可能在 0 到 52 之间。先核对来源。只有确实需要精确结论且缺少证据时，才询问这 18 人是否恰好是两组的全部交集。
 
 可以直接使用下面的任务提示词：
 
@@ -178,7 +178,7 @@ display_guard 和 confirm_tool_answers 默认关闭。完成真实客户端验�
 |---|---|
 | events.jsonl | 追加式事实与操作事件日志，带 SHA-256 前后链。 |
 | state.json | 从事件日志重建的当前状态。 |
-| brief.md | 提供给 Agent 的精简状态摘要；内容可能截断，不能代替完整账本。 |
+| brief.md | 按有效记录量分配摘要篇幅，最多 12,000 字符。缺项按未知处理，可用 brief --set-id 定向查阅。 |
 | checks.jsonl | 记录回答数字检查的摘要回执。 |
 | messages/ | 仅在明确启用完整消息存储时保存用户原文。 |
 
@@ -221,6 +221,19 @@ Agent 通常会把 CLI 所需的 JSON 请求文件放在工作区 .wbo/continuit
 
 账本会保留来源类型和来源引用；完整性、来源定位、计算和执行等可排序维度分别记录，不合并成一个模糊的置信度分数。语义冲突不会因为新记录时间较晚而自动消失。
 
+### 可选的目标校验与门槛判断
+
+如果宿主已采集用户原话，且问题属于两个不同账号集合的差集或交集，可以在原有 guard 请求上加 `source_message_id`，值取最近这条宿主消息的 `message_id`。保留完整原话和原目标，禁止为匹配句式改写。将 guard 返回的 `guard_id` 和 `ledger_revision` 分别写入新请求的 `guard_id` 和 `expected_ledger_revision`，保留前述三个请求字段。
+
+| 用户原话示例 | 另加字段 | 只读命令 |
+|---|---|---|
+| 属于乙组但不属于甲组的有多少个账号？ | `"text":"属于乙组但不属于甲组的有34个账号。"` | `wbo continuity target-check final.json --ledger-id LEDGER -w WORKSPACE` |
+| 同时属于甲组和乙组的是否至少有30个账号？ | `"at_least":"30"` | `wbo continuity threshold-check threshold.json --ledger-id LEDGER -w WORKSPACE` |
+
+答句只有 `verified` 才算通过。遇到 `mismatch` 先核对方向、单位和数值。`numeric_only` 仅有旧数值检查提示，`not_assessed` 表示无法核实。多句、额外日期或条件、近似值等都不能获得确认。普通口述和手工录入不能自动确认口径，保留条件答案并说明证据缺口。
+
+门槛只接受原问明确给出的“是否至少有 K 个账号”。只有 `yes` 或 `no` 能直接判断。若为 `needs_evidence`，先查已有来源，仍需询问时只能使用原 guard 的 `clarification_question` 和一次性凭证。门槛句不要再交给旧 `answer-check`。Claude 的可选 Stop 审计仍可能把门槛或端点误判为新事实。WorkBuddy 不会自动调用这两个新入口。详见同目录的 [Agent 指引](agent-guide.md)。
+
 ## 5. 证据、计算与正式交付边界
 
 **用户原话：** 默认只保存消息哈希和引用位置。Agent 可以在当前会话中用原始消息核对引用，但哈希本身不能还原原文，也不能证明语义解释正确。
@@ -236,10 +249,10 @@ Agent 通常会把 CLI 所需的 JSON 请求文件放在工作区 .wbo/continuit
 ## 6. 安全、隐私与使用限制
 
 - 默认 `capture_mode: hash_only`，不在账本中保存完整用户消息。设置为 `full` 后，原文会写入 `.wbo/continuity/<ledger_id>/messages/`，只有明确接受该隐私影响后才启用。
-- `display_guard` 是 Claude Code 的显示层能力，默认关闭；它可以替换屏幕显示内容，但不能修改对话记录，也不能改变模型已经看到的原文。WorkBuddy 当前没有对应的 MessageDisplay 适配。
+- Claude 示例的 `display_guard` 默认关闭。开启后只在 Stop 留下数字审计记录，既不替换显示内容也不要求重答。
 - `confirm_tool_answers` 默认关闭。Claude Code 和 WorkBuddy 都必须先在真实客户端确认 PostToolUse 答案确实来自对应问题和选项，才能考虑启用；WorkBuddy 适配器只读取 `tool_response.answers`。
 - WorkBuddy 的 `PreToolUse` 只检查精确匹配的 `AskUserQuestion`。普通自然语言提问和 `AskUserForStructuredInput` 不在当前覆盖范围内。Claude Code 的提问检查也只覆盖其结构化提问工具；模型改用普通文本直接向用户提问时，Hook 不能在输出前拦截。
-- WorkBuddy 不注册 Stop 数字校验：公开 Stop 输入示例没有最终回复文本。Claude Code 的 Stop 检查也只覆盖明确关联到已登记集合的有限句式和数字，不是通用自然语言理解或完整的报告校验器。
+- WorkBuddy 不自动检查最终答句。自由分析无需套用固定句式，精确句式检查和程序直出示例均按需使用。
 - WorkBuddy Hook 故障时采用 fail-open：无法启动 WBO、超时或输出无效时，普通会话继续，但账本注入和提问拦截失效。Claude Code 示例中的 `PreToolUse onFailure: block` 则会在该 Hook 失败时阻断匹配的提问调用；两种客户端的故障策略不同。
 - Hook 与模型使用同一操作系统账号。模型仍可能通过其他工具直接修改账本；哈希链用于发现意外损坏，不抵抗同权限主体恶意重写。Hook 不是操作系统级安全边界。
 
@@ -263,8 +276,14 @@ WorkBuddy 真实客户端验收至少检查：
 1. 插件市场能成功安装和启用插件，`/plugin validate` 或 `codebuddy plugin validate` 通过。
 2. `UserPromptSubmit` 能恢复正确的 WorkBuddy 会话账本，并注入当前账本 ID 和 brief；hash-only 模式不暴露原文。
 3. 未持有凭证的已知集合 `AskUserQuestion` 会被拒绝；使用当前 Guard 生成的完全相同问题后，只能消费一次凭证。
-4. 不涉及已登记集合名称或已知人数的结构化问题应继续放行；自然语言提问和 `AskUserForStructuredInput` 仍属于已知覆盖缺口。
+4. 不涉及已登记集合名称或明确群体指代的结构化问题应继续放行；自然语言提问和 `AskUserForStructuredInput` 仍属于已知覆盖缺口。
 5. WBO 不可用或 Hook 返回异常时，WorkBuddy 能继续运行，同时明确记录账本注入和提问拦截没有生效。
 6. `PostToolUse` 答案来源和调用关联尚未核实前，保持 `confirm_tool_answers: false`。
 
 Claude Code 真实客户端验收还需要检查 Hook 是否加载、问题是否正确拦截、有效凭证是否一次性消费，以及是否出现误拦。未完成相应客户端回放前，不应把重复提问率下降或误拦率描述为已验证结果。
+
+### 当前版本与历史回查
+
+摘要包含集合的筛选条件。按集合查询时还会显示预算内的直接关系和相关集合定义。查其他集合的数值时，再用对应的集合 ID 查询。单字标签可用引号或明确的组名前缀指代。人数相同不能证明是同一集合。
+
+来源更新后，当前回答与校验都会排除过期依据。历史回查使用原修订和来源版本，仍需验证原件。指定原件丢失、被替换为链接或内容损坏时，检索会报错。遇到宿主输入无法识别的轮次，上一轮的提问凭证失效。
