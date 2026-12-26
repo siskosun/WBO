@@ -12,6 +12,7 @@ from wbo.assets import export_skills
 from wbo.cli import main
 from wbo.ingest import ingest_pending, ingest_source
 from wbo.plugins import install_plugin, set_plugin_enabled, validate_active_plugin_set
+from wbo.review import list_reviews, read_note
 from wbo.search import search_workspace
 from wbo.source_registry import find_source, find_version, load_registry, reference
 from wbo.validate import validate_workspace
@@ -42,7 +43,7 @@ def ws(tmp_path):
     init_workspace(workspace)
     installed = install_plugin(workspace, PACKAGE)
     assert installed["id"] == PID
-    assert installed["active_version"] == "0.2.1"
+    assert installed["active_version"] == "0.2.2"
     return workspace
 
 
@@ -72,6 +73,47 @@ def test_install_validation_export_and_prune(ws, tmp_path):
     assert dirty.is_file()
     assert not (dest / f"wbo-{PID}-context-prepare").exists()
     assert not (dest / f"wbo-{PID}-learning-distill").exists()
+
+
+def test_distill_pins_only_required_originals_and_preserves_history(ws, capsys):
+    def ingest(name, text):
+        path = ws / "inbox" / f"{name}.md"
+        path.write_text(text, encoding="utf-8")
+        return ingest_source(ws, path)
+
+    def synthesize(title, *receipts):
+        args = ["note", "new", title, "--type", "synthesis", "-w", str(ws)]
+        for receipt in receipts:
+            args.extend(["--source", receipt["material_path"]])
+        capsys.readouterr()
+        assert main(args) == 0
+        return json.loads(capsys.readouterr().out)["path"]
+
+    cohort = ingest("cohort", "October registrations")
+    metric = ingest("metric", "Seven days per account")
+    ingest("background", "Marketing calendar")
+    path = synthesize("RetentionAudit initial", cohort, metric, cohort)
+    with (ws / path).open("a", encoding="utf-8") as f:
+        f.write("\nBackground only: Marketing calendar.\n")
+    snapshot = (ws / path).read_bytes()
+    ingest("background", "Corrected calendar")
+    assert not list_reviews(ws)["pending_review"]
+
+    revised = ingest("metric", "Seven days per person")
+    current = synthesize("RetentionAudit recalculation", cohort, revised)
+    pending = list_reviews(ws)["pending_review"]
+    assert [(item["note"], item["referenced_version"], item["latest_version"])
+            for item in pending] == [(path, metric["source_sha256"], revised["source_sha256"])]
+    hits = search_workspace(ws, "RetentionAudit", scope="wiki", view="all")
+    states = {item["path"]: item["source_review_status"] for item in hits}
+    assert states[path] == "pending" and states[current] == "current"
+    assert (ws / path).read_bytes() == snapshot
+    refs = read_note(ws / path)[0]["sources"]
+    assert len(refs) == 2
+    assert {(r["id"], r["version"]) for r in refs} == {
+        (r["source_id"], r["source_sha256"]) for r in (cohort, metric)
+    }
+    assert (ws / metric["material_path"]).read_text(encoding="utf-8") == "Seven days per account"
 
 
 def test_candidate_isolation(ws):
